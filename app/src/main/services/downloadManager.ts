@@ -1,0 +1,327 @@
+import { app, shell } from 'electron';
+import fs from 'node:fs';
+import path from 'node:path';
+import { storage } from './storage';
+import type { DownloadItem } from '../../shared/types';
+import { shouldAutoRetry } from '../../shared/retry';
+
+function genId() { return 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8); }
+
+class DownloadManager {
+  private queue: DownloadItem[] = [];
+  private active: Set<string> = new Set();
+  private controllers: Map<string, AbortController> = new Map();
+  private retryPending: Set<string> = new Set();
+  private win: any = null;
+  private timer: NodeJS.Timeout | null = null;
+
+  setWindow(w: any) { this.win = w; }
+
+  init() {
+    const saved = storage.getDownloadQueue();
+    this.queue = (saved || []).map((d: any) => {
+      if (d.status === 'downloading') d.status = 'paused';
+      return d;
+    });
+    this.persist();
+    this.schedule();
+  }
+
+  private persist() { storage.setDownloadQueue(this.queue); }
+
+  private emit() {
+    if (this.win && !this.win.isDestroyed()) {
+      this.win.webContents.send('downloads:update', this.queue);
+    }
+  }
+
+  list() { return this.queue; }
+
+  add(item: Partial<DownloadItem>) {
+    const di: DownloadItem = {
+      id: genId(),
+      title: item.title || 'Download',
+      episodeInfo: item.episodeInfo,
+      sourceModule: item.sourceModule,
+      quality: item.quality || '720p',
+      url: item.url!,
+      headers: item.headers,
+      destination: item.destination!,
+      filename: item.filename!,
+      totalBytes: item.totalBytes || 0,
+      downloadedBytes: 0,
+      status: 'queued',
+      speed: 0,
+      eta: 0,
+      createdAt: Date.now(),
+      mediaId: item.mediaId,
+      mediaType: item.mediaType,
+      season: item.season,
+      episode: item.episode,
+    };
+    // check existing partial file for resume
+    const fp = path.join(di.destination, di.filename);
+    const pp = fp + '.part';
+    try {
+      if (fs.existsSync(pp)) { di.downloadedBytes = fs.statSync(pp).size; }
+      else if (fs.existsSync(fp)) { di.downloadedBytes = fs.statSync(fp).size; }
+    } catch {}
+    this.queue.push(di);
+    this.persist();
+    this.emit();
+    this.schedule();
+    return di;
+  }
+
+  pause(id: string) {
+    this.retryPending.delete(id);
+    const it = this.queue.find((d) => d.id === id);
+    if (!it) return;
+    const c = this.controllers.get(id);
+    if (c) c.abort();
+    it.status = 'paused';
+    this.persist();
+    this.emit();
+  }
+
+  resume(id: string) {
+    const it = this.queue.find((d) => d.id === id);
+    if (!it) return;
+    if (it.status === 'completed' || it.status === 'cancelled') return;
+    it.status = 'queued';
+    this.persist();
+    this.emit();
+    this.schedule();
+  }
+
+  cancel(id: string) {
+    this.retryPending.delete(id);
+    const it = this.queue.find((d) => d.id === id);
+    if (!it) return;
+    const c = this.controllers.get(id);
+    if (c) c.abort();
+    it.status = 'cancelled';
+    // delete partial file
+    const fp = path.join(it.destination, it.filename);
+    const pp = fp + '.part';
+    try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
+    try { if (fs.existsSync(fp) && it.status === 'cancelled') fs.unlinkSync(fp); } catch {}
+    this.persist();
+    this.emit();
+  }
+
+  remove(id: string) {
+    this.cancel(id);
+    this.queue = this.queue.filter((d) => d.id !== id);
+    this.persist();
+    this.emit();
+  }
+
+  retry(id: string) {
+    const it = this.queue.find((d) => d.id === id);
+    if (!it) return;
+    it.status = 'queued';
+    it.error = undefined;
+    this.persist();
+    this.emit();
+    this.schedule();
+  }
+
+  pauseAll() {
+    this.queue.forEach((d) => {
+      if (d.status === 'downloading' || d.status === 'queued') {
+        const c = this.controllers.get(d.id);
+        if (c) c.abort();
+        d.status = 'paused';
+      }
+    });
+    this.persist();
+    this.emit();
+  }
+
+  resumeAll() {
+    this.queue.forEach((d) => {
+      if (d.status === 'paused' || d.status === 'failed') d.status = 'queued';
+    });
+    this.persist();
+    this.emit();
+    this.schedule();
+  }
+
+  clearCompleted() {
+    this.queue = this.queue.filter((d) => d.status !== 'completed');
+    this.persist();
+    this.emit();
+  }
+
+  private schedule() {
+    if (this.timer) return;
+    this.timer = setTimeout(() => { this.timer = null; this.tick(); }, 50);
+  }
+
+  private tick() {
+    const settings = storage.getSettings();
+    const max = settings.maxConcurrentDownloads || 3;
+    const activeCount = this.queue.filter((d) => d.status === 'downloading').length;
+    const slots = max - activeCount;
+    if (slots > 0) {
+      const queued = this.queue.filter((d) => d.status === 'queued' && !this.retryPending.has(d.id)).slice(0, slots);
+      queued.forEach((d) => this.start(d.id));
+    }
+    // reschedule if more queued and capacity
+    if (this.queue.some((d) => d.status === 'queued' && !this.retryPending.has(d.id))) {
+      this.schedule();
+    }
+  }
+
+  private async start(id: string) {
+    const it = this.queue.find((d) => d.id === id);
+    if (!it || it.status !== 'queued') return;
+    it.status = 'downloading';
+    it.attempts = (it.attempts || 0) + 1;
+    this.active.add(id);
+    this.persist();
+    this.emit();
+
+    const controller = new AbortController();
+    this.controllers.set(id, controller);
+
+    const destDir = it.destination;
+    try { fs.mkdirSync(destDir, { recursive: true }); } catch {}
+    const fp = path.join(destDir, it.filename);
+    const pp = fp + '.part';
+    // migrate a legacy partial file to the .part name
+    try { if (fs.existsSync(fp) && !fs.existsSync(pp)) fs.renameSync(fp, pp); } catch {}
+    try { if (fs.existsSync(pp)) it.downloadedBytes = fs.statSync(pp).size; } catch {}
+
+    let lastBytes = it.downloadedBytes || 0;
+    let lastTime = Date.now();
+    let speedSamples: number[] = [];
+
+    try {
+      const headers: Record<string, string> = { ...(it.headers || {}) };
+      if (it.downloadedBytes > 0) {
+        headers['Range'] = `bytes=${it.downloadedBytes}-`;
+      }
+      const res = await fetch(it.url, { headers, signal: controller.signal });
+      if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
+      // If server ignored Range and returned full content, restart file from scratch.
+      if (it.downloadedBytes > 0 && res.status === 200) {
+        it.downloadedBytes = 0;
+        try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
+      }
+      const total = res.headers.get('content-length');
+      if (total) {
+        const t = parseInt(total, 10);
+        it.totalBytes = it.downloadedBytes > 0 ? it.downloadedBytes + t : t;
+      }
+      // if no content-length and no total, leave
+
+      const writer = fs.createWriteStream(pp, { flags: it.downloadedBytes > 0 ? 'a' : 'w' });
+      const reader = res.body?.getReader();
+      if (!reader) throw new Error('No response body');
+
+      const downloadStart = Date.now();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (controller.signal.aborted) throw new Error('Aborted');
+        if (!writer.write(Buffer.from(value))) {
+          await new Promise<void>((resolve) => writer.once('drain', () => resolve()));
+        }
+        it.downloadedBytes += value.length;
+        // speed limit
+        const settingsNow = storage.getSettings();
+        if (settingsNow.downloadSpeedLimit && settingsNow.downloadSpeedLimit > 0) {
+          const cap = settingsNow.downloadSpeedLimit * 1024;
+          const expectedMs = (it.downloadedBytes / cap) * 1000;
+          const actualMs = Date.now() - downloadStart;
+          if (expectedMs > actualMs) {
+            await new Promise((r) => setTimeout(r, expectedMs - actualMs));
+          }
+        }
+        // speed calc
+        const now = Date.now();
+        const dt = (now - lastTime) / 1000;
+        if (dt >= 0.5) {
+          const db = it.downloadedBytes - lastBytes;
+          const speed = db / dt / (1024 * 1024);
+          speedSamples.push(speed);
+          if (speedSamples.length > 5) speedSamples.shift();
+          it.speed = speedSamples.reduce((a, b) => a + b, 0) / speedSamples.length;
+          if (it.totalBytes > 0) {
+            const remaining = it.totalBytes - it.downloadedBytes;
+            it.eta = it.speed > 0 ? remaining / (it.speed * 1024 * 1024) : 0;
+          }
+          lastBytes = it.downloadedBytes;
+          lastTime = now;
+        }
+        this.emit();
+      }
+      writer.end();
+      await new Promise<void>((resolve, reject) => {
+        writer.on('finish', () => resolve());
+        writer.on('error', (err) => reject(err));
+      });
+      // atomically promote the completed partial file
+      try {
+        if (fs.existsSync(pp)) {
+          if (fs.existsSync(fp)) fs.unlinkSync(fp);
+          fs.renameSync(pp, fp);
+        }
+      } catch {}
+
+      it.status = 'completed';
+      it.speed = 0;
+      it.eta = 0;
+      it.error = undefined;
+      this.persist();
+      this.emit();
+    } catch (e: any) {
+      const paused = (it.status as string) === 'paused';
+      const cancelled = (it.status as string) === 'cancelled';
+      if (paused || cancelled) {
+        // user action; no retry
+      } else {
+        if (shouldAutoRetry(it.attempts || 0, 2)) {
+          const delay = 1000;
+          it.status = 'queued';
+          it.error = String(e?.message || e) + ' (retrying)';
+          this.retryPending.add(id);
+          this.persist();
+          this.emit();
+          setTimeout(() => { this.retryPending.delete(id); this.schedule(); }, delay);
+        } else {
+          it.status = 'failed';
+          it.error = String(e?.message || e);
+          this.persist();
+          this.emit();
+        }
+      }
+    } finally {
+      this.active.delete(id);
+      this.controllers.delete(id);
+      this.schedule();
+    }
+  }
+
+  openFile(id: string) {
+    const it = this.queue.find((d) => d.id === id);
+    if (!it) return;
+    const fp = path.join(it.destination, it.filename);
+    shell.openPath(fp);
+  }
+
+  showInFolder(id: string) {
+    const it = this.queue.find((d) => d.id === id);
+    if (!it) return;
+    const fp = path.join(it.destination, it.filename);
+    shell.showItemInFolder(fp);
+  }
+
+  playInApp() {
+    // handled in renderer
+  }
+}
+
+export const downloadManager = new DownloadManager();
