@@ -8,6 +8,7 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Compile check on every OS (typecheck + tests + build). No installers here.
   build:
     name: Build on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -43,23 +44,16 @@ jobs:
         working-directory: app
         run: npm run build
 
-      - name: Upload build output
-        uses: actions/upload-artifact@v4
-        with:
-          name: vesper-${{ matrix.os }}
-          path: app/out/**
-          if-no-files-found: error
-
-  release:
-    name: Release on ${{ matrix.os }}
+  # Build the real installers (tags only): one job per OS, installers only.
+  package:
+    name: Package ${{ matrix.os }}
     if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
-    permissions:
-      contents: write
+        os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - name: Check out repository
@@ -76,12 +70,49 @@ jobs:
         working-directory: app
         run: npm ci
 
-      - name: Build release
+      # Make the installer version match the tag (v1.0.1 -> 1.0.1)
+      - name: Set version from tag
         working-directory: app
-        run: npm run dist
+        shell: bash
+        run: npm version "${GITHUB_REF_NAME#v}" --no-git-tag-version --allow-same-version
 
-      - name: Upload release files
+      - name: Build installer
+        working-directory: app
+        run: npm run dist -- --publish never
+
+      # Only the installers - NOT linux-unpacked/, builder-debug.yml, etc.
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.os }}
+          path: |
+            app/release/*.AppImage
+            app/release/*.exe
+            app/release/*.dmg
+          if-no-files-found: error
+
+  # One job creates the single draft release from all installers.
+  release:
+    name: Create draft release
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download all installers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: installer-*
+          merge-multiple: true
+          path: installers
+
+      - name: List installers
+        run: ls -la installers
+
+      - name: Create draft release
         uses: softprops/action-gh-release@v2
         with:
-          files: app/release/**/*
+          files: installers/*
           draft: true
+          fail_on_unmatched_files: true

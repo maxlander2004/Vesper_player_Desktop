@@ -17,18 +17,27 @@
       "target": "nsis"
     },
     "mac": {
-      "target": "dmg"
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
     },
     "linux": {
       "target": "AppImage"
-    }
+    },
+    "artifactName": "Vesper-${version}-${os}-${arch}.${ext}"
   },
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
-    "test": "tsc -p tsconfig.test.json && node --test 'out-test/tests/*.test.js'",
+    "test": "tsc -p tsconfig.test.json && node --test \"out-test/tests/*.test.js\"",
     "dist": "npm run build && electron-builder"
   },
   "dependencies": {
@@ -56,5 +65,9 @@
   "allowScripts": {
     "electron@33.4.11": true,
     "esbuild@0.21.5": true
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/maxlander2004/Vesper_player_Desktop.git"
   }
 }
