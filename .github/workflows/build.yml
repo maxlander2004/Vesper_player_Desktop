@@ -110,9 +110,25 @@ jobs:
       - name: List installers
         run: ls -la installers
 
-      - name: Create draft release
+      - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
+          name: "Vesper Player ${{ github.ref_name }}"
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
+          generate_release_notes: true
+          body: |
+            ## Downloads
+
+            - Windows (.exe)
+            - macOS Apple Silicon (arm64 .dmg)
+            - macOS Intel (x64 .dmg)
+            - Linux (.AppImage)
+
+            ### Install notes
+            - Windows: SmartScreen "More info > Run anyway"
+            - macOS: unsigned, right-click > Open
+            - Linux: chmod +x then run
           files: installers/*
-          draft: true
           fail_on_unmatched_files: true
