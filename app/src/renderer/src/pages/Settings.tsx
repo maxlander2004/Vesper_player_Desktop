@@ -8,6 +8,7 @@ export default function Settings() {
   const setSettings = (s: any) => useStore.getState().setSettings(s);
   const [local, setLocal] = useState<any>(null);
   const [updateStatus, setUpdateStatus] = useState<any>(null);
+  const [modulesOpen, setModulesOpen] = useState(false);
   useEffect(() => {
     if (!window.api?.updates) return;
     window.api.updates.status().then(setUpdateStatus).catch(() => {});
@@ -57,9 +58,15 @@ export default function Settings() {
   return (
     <div>
       <div className="settings-section">
-        <h3>Modules — Download & Manage</h3>
-        <p className="settings-help">Add a module repository, then install, update, enable, disable or remove modules here.</p>
-        <ModuleManagerPanel />
+        <h3 style={{ cursor: 'pointer', userSelect: 'none' }} onClick={() => setModulesOpen((v) => !v)}>
+          {modulesOpen ? '▾' : '▸'} Modules — Download & Manage
+        </h3>
+        {modulesOpen && (
+          <>
+            <p className="settings-help">Add a module repository, then install, update, enable, disable or remove modules here.</p>
+            <ModuleManagerPanel />
+          </>
+        )}
       </div>
 
       <div className="settings-section">

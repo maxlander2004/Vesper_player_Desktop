@@ -133,22 +133,42 @@ export default function Detail() {
     if (!sourceModule || !pending) return;
     await saveDownloadDir(dir);
     const fallback = 'closest';
+    const resolveDownloadUrl = (stream: any) => {
+      const rawQualities = Array.isArray(stream?.qualities) ? stream.qualities : [];
+      const normalized = rawQualities
+        .map((q: any) => ({
+          label: q?.label || q?.quality || q?.name || '',
+          url: q?.url || q?.streamUrl || q?.src || q?.file || q?.link,
+          headers: q?.headers,
+        }))
+        .filter((q: any) => !!q.url);
+      const q = normalized.length ? pickQuality(normalized, chosenQuality, fallback) : null;
+      let url = q?.url || stream?.url || stream?.streamUrl || stream?.src || stream?.file || stream?.link;
+      if (!url && Array.isArray(stream?.streams) && stream.streams.length) {
+        const first = stream.streams[0];
+        url = first?.streamUrl || first?.url || first?.src || first?.file || first?.link;
+      }
+      const qLabel = q?.label || chosenQuality;
+      const headers = q?.headers || stream?.headers || (Array.isArray(stream?.streams) ? stream.streams[0]?.headers : undefined);
+      return { url, qLabel, headers };
+    };
     const showTitle = details?.title || details?.name || (isMovie ? 'Movie' : 'Series');
     let queued = 0;
 
     if (pending.kind === 'movie') {
       const stream = pending.stream;
-      const q = pickQuality(stream?.qualities || [], chosenQuality, fallback);
-      const qLabel = q?.label || chosenQuality;
-      const url = q?.url || stream?.url;
-      if (!url) { alert('No download link found for this movie.'); return; }
+      const resolved = resolveDownloadUrl(stream);
+      const qLabel = resolved.qLabel;
+      const url = resolved.url;
+      const headers = resolved.headers;
+      if (!url) { alert('No download link found for this movie.'); console.error('stream', stream); return; }
       await window.api.downloads.add({
         title: showTitle,
         episodeInfo: details?.year ? `Movie · ${details.year}` : 'Movie',
         sourceModule,
         quality: qLabel,
         url,
-        headers: q?.headers || stream?.headers,
+        headers,
         destination: dir,
         filename: buildMovieFilename(showTitle, qLabel),
         mediaId: decoded,
@@ -162,9 +182,10 @@ export default function Detail() {
           const stream = ep.href === pending.episodes[0].href && pending.stream
             ? pending.stream
             : await extractStream(sourceModule, ep.href, lang);
-          const q = pickQuality(stream?.qualities || [], chosenQuality, fallback);
-          const qLabel = q?.label || chosenQuality;
-          const url = q?.url || stream?.url;
+          const resolved = resolveDownloadUrl(stream);
+          const qLabel = resolved.qLabel;
+          const url = resolved.url;
+          const headers = resolved.headers;
           if (!url) continue;
           const season = seasonNumberFrom(ep, details?.season || 1);
           const epTitle = episodeTitleFrom(ep);
@@ -175,7 +196,7 @@ export default function Detail() {
             sourceModule,
             quality: qLabel,
             url,
-            headers: q?.headers || stream?.headers,
+            headers,
             destination: `${dir}/${sanitizeFilename(showTitle)}/Season ${String(season).padStart(2, '0')}`,
             filename: buildEpisodeFilename(showTitle, season, ep.number, epTitle, qLabel),
             mediaId: decoded,
