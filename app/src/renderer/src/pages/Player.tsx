@@ -77,7 +77,7 @@ export default function Player() {
       if (Math.floor(video.currentTime) % 5 === 0) {
         const key = progressKey(state.mediaId, state.episodeHref, state.type);
         const wp = { ...(useStore.getState().watchProgress || {}) };
-        wp[key] = { mediaId: state.mediaId, mediaType: state.type, position: video.currentTime, duration: video.duration, completed: state.type === 'movie' && video.currentTime / (video.duration || 1) > 0.9, updatedAt: Date.now(), episodeId: state.episodeHref, sourceModule: state.sourceModule };
+        wp[key] = { mediaId: state.mediaId, mediaType: state.type, position: video.currentTime, duration: video.duration, completed: state.type === 'movie' && video.currentTime / (video.duration || 1) > 0.9, updatedAt: Date.now(), episodeId: state.episodeHref, sourceModule: state.sourceModule, title: state.title, episodeNumber: state.episode?.number };
         useStore.getState().setWatchProgress(wp);
         window.api.storage.setWatchProgress(wp);
       }
@@ -136,7 +136,7 @@ export default function Player() {
       try {
         const key = progressKey(state.mediaId, state.episodeHref, state.type);
         const wp = { ...(useStore.getState().watchProgress || {}) };
-        wp[key] = { mediaId: state.mediaId, mediaType: state.type, position: video.currentTime, duration: video.duration, completed: state.type === 'movie' && video.currentTime / (video.duration || 1) > 0.9, updatedAt: Date.now(), episodeId: state.episodeHref, sourceModule: state.sourceModule };
+        wp[key] = { mediaId: state.mediaId, mediaType: state.type, position: video.currentTime, duration: video.duration, completed: state.type === 'movie' && video.currentTime / (video.duration || 1) > 0.9, updatedAt: Date.now(), episodeId: state.episodeHref, sourceModule: state.sourceModule, title: state.title, episodeNumber: state.episode?.number };
         useStore.getState().setWatchProgress(wp);
         window.api.storage.setWatchProgress(wp);
       } catch {}

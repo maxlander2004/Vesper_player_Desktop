@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { searchAll } from '../lib/api';
+import { useStore } from '../store';
 
 export default function Search() {
   const navigate = useNavigate();
+  const activeSourceId = useStore((s) => s.activeSourceId);
   const [q, setQ] = useState('');
   const [type, setType] = useState<'all' | 'movie' | 'series'>('all');
   const [source, setSource] = useState<string>('all');
@@ -23,7 +25,9 @@ export default function Search() {
     setLoading(false);
   };
 
-  useEffect(() => { /* initial empty */ }, []);
+  useEffect(() => {
+    if (searched) void run();
+  }, [activeSourceId]);
 
   const sources = Array.from(new Set(items.map((i) => i.sourceModule)));
 
@@ -31,7 +35,7 @@ export default function Search() {
 
   return (
     <div>
-      <div style={{ display: 'flex', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
+      <div className="search-row">
         <div className="search-bar">
           <span className="search-icon">🔍</span>
           <input placeholder="Search movies, series, anime" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} />
@@ -39,7 +43,7 @@ export default function Search() {
         </div>
         <button className="btn primary" onClick={run}>Search</button>
       </div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
+      <div className="search-filters">
         {(['all', 'movie', 'series'] as const).map((t) => (
           <button key={t} className={'tab' + (type === t ? ' active' : '')} onClick={() => setType(t)}>{typeLabels[t]}</button>
         ))}
@@ -49,14 +53,22 @@ export default function Search() {
         </select>
       </div>
       {loading && <div className="grid">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="skeleton" style={{ height: 260 }} />)}</div>}
-      {!loading && searched && (
+      {!loading && searched && items.length > 0 && (
         <div className="grid">
           {items.map((it) => (
-            <div key={it.href} className="card" onClick={() => navigate(`/detail/${(it.format || '').toUpperCase() === 'MOVIE' ? 'movie' : 'series'}/${encodeURIComponent(it.href)}`)}>
-              {it.image ? <img src={it.image} alt={it.title} loading="lazy" /> : <div className="poster-fallback">{it.title}</div>}
+            <div
+              key={`${it.sourceModule || ''}-${it.href || it.id || it.title}`}
+              className="card"
+              onClick={() => navigate(`/detail/${(it.format || '').toUpperCase() === 'MOVIE' ? 'movie' : 'series'}/${encodeURIComponent(it.href || it.id)}`)}
+            >
+              <div className="poster-wrap">
+                {it.image || it.backdrop || it.poster
+                  ? <img src={it.image || it.backdrop || it.poster} alt={it.title} loading="lazy" />
+                  : <div className="poster-fallback">{it.title}</div>}
+                {it.sourceModule && <span className="source-tag">{it.sourceModule}</span>}
+              </div>
               <div className="meta">
                 <div className="title">{it.title}</div>
-                <div className="sub">{it.year} • {it.sourceModule}</div>
               </div>
             </div>
           ))}

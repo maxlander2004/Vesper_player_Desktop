@@ -1,7 +1,10 @@
 import { useStore } from '../store';
 
 export async function getActiveVideoModules(): Promise<string[]> {
-  return window.api.modules.activeVideo();
+  const ids = await window.api.modules.activeVideo();
+  const selected = useStore.getState().activeSourceId;
+  if (selected && ids.includes(selected)) return [selected];
+  return ids;
 }
 
 export async function searchAll(query: string) {

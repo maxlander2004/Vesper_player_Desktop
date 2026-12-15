@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { extractDetails, extractEpisodes, extractStream } from '../lib/api';
+import { extractEpisodes, extractStream, getActiveVideoModules } from '../lib/api';
 import { pickQuality } from '../lib/quality';
 import { useStore } from '../store';
 
@@ -8,41 +8,57 @@ export default function Detail() {
   const { type, id } = useParams();
   const navigate = useNavigate();
   const decoded = decodeURIComponent(id || '');
+  const activeSourceId = useStore((s) => s.activeSourceId);
   const [details, setDetails] = useState<any>(null);
   const [episodes, setEpisodes] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [lang, setLang] = useState('sub');
   const [selectedEps, setSelectedEps] = useState<Set<number>>(new Set());
   const [quality, setQuality] = useState('720p');
-  const watchlist = useStore((s) => s.watchlist);
+  const watchlist = useStore((s) => s.watchlist) || [];
   const setWatchlist = (l: any) => useStore.getState().setWatchlist(l);
   const isMovie = type === 'movie';
 
-  // find source module from id? We need sourceModule. Try from active modules by searching? For simplicity, resolve source by trying all active modules.
+  // Resolve the source module by trying the active video modules in order.
   const [sourceModule, setSourceModule] = useState<string>('');
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       setLoading(true);
-      const ids = await window.api.modules.activeVideo();
-      for (const m of ids) {
-        try {
-          const d = await window.api.modules.call(m, 'extractDetails', decoded);
-          if (d && (d.title || d.name)) { setDetails({ ...d, sourceModule: m }); setSourceModule(m); break; }
-        } catch {}
+      setDetails(null);
+      setEpisodes([]);
+      setSourceModule('');
+      try {
+        const ids = await getActiveVideoModules();
+        for (const m of ids) {
+          try {
+            const d = await window.api.modules.call(m, 'extractDetails', decoded);
+            if (!cancelled && d && (d.title || d.name)) {
+              setDetails({ ...d, sourceModule: m });
+              setSourceModule(m);
+              break;
+            }
+          } catch {}
+        }
+      } catch (e) {
+        console.error(e);
       }
-      setLoading(false);
+      if (!cancelled) setLoading(false);
     })();
-  }, [decoded]);
+    return () => { cancelled = true; };
+  }, [decoded, activeSourceId]);
 
   useEffect(() => {
     if (!sourceModule || isMovie) return;
+    let cancelled = false;
     (async () => {
       try {
         const eps = await extractEpisodes(sourceModule, decoded);
-        setEpisodes(eps);
+        if (!cancelled) setEpisodes(eps || []);
       } catch (e) { console.error(e); }
     })();
+    return () => { cancelled = true; };
   }, [sourceModule, decoded, isMovie]);
 
   const toggleWatchlist = () => {
@@ -126,8 +142,8 @@ export default function Detail() {
     await queueDownloadSelectedEpisodes(chosen);
   };
 
-  if (loading) return <div className="skeleton" style={{ height: 400 }} />;
-  if (!details) return <div className="empty"><h3>Not found</h3></div>;
+  if (loading) return <div className="detail-loading"><div className="skeleton" style={{ height: 360, borderRadius: 0 }} /></div>;
+  if (!details) return <div className="empty"><div className="empty-icon">🎬</div><h3>Not found</h3><p>This title is not in the active source.</p></div>;
 
   const inWatchlist = watchlist.includes(decoded);
 
@@ -136,11 +152,10 @@ export default function Detail() {
     details.year,
     details.status,
     details.episodes ? `${details.episodes} episodes` : (isMovie ? 'Film' : ''),
-    sourceModule,
   ].filter(Boolean).join('  ·  ');
 
   return (
-    <div>
+    <div className="detail-page">
       <div className="detail-banner">
         {(details.backdrop || details.image)
           ? <img src={details.backdrop || details.image} alt={title} />
@@ -170,15 +185,15 @@ export default function Detail() {
 
         {!isMovie && (
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
-              <h2 style={{ margin: 0, fontSize: 18 }}>Episodes</h2>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="episodes-head">
+              <h2>Episodes</h2>
+              <div className="episodes-actions">
                 <button className="btn small ghost" onClick={() => setSelectedEps(new Set(episodes.map((_, i) => i)))}>Select All</button>
                 <button className="btn small" disabled={episodes.length === 0} onClick={queueDownloadAll}>Download All</button>
                 <button className="btn small primary" disabled={selectedEps.size === 0} onClick={queueDownloadSelected}>Download Selected ({selectedEps.size})</button>
               </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div className="episode-list">
               {episodes.map((ep, i) => (
                 <div key={ep.id || i} className="episode-row">
                   <input type="checkbox" checked={selectedEps.has(i)} onChange={(e) => {

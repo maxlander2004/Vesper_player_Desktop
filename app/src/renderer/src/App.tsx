@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Home from './pages/Home';
 import Movies from './pages/Movies';
@@ -10,7 +10,22 @@ import Modules from './pages/Modules';
 import Settings from './pages/Settings';
 import Detail from './pages/Detail';
 import Player from './pages/Player';
+import ModuleSwitcher from './components/ModuleSwitcher';
 import { useStore } from './store';
+
+const CORE_NAV = [
+  { to: '/', label: 'Home', icon: '🏠' },
+  { to: '/search', label: 'Search', icon: '🔍' },
+  { to: '/library', label: 'Library', icon: '📚' },
+  { to: '/downloads', label: 'Downloads', icon: '⬇' },
+];
+
+function matches(pathname: string, to: string) {
+  if (to === '/') {
+    return pathname === '/' || pathname.startsWith('/movies') || pathname.startsWith('/series') || pathname.startsWith('/detail');
+  }
+  return pathname === to || pathname.startsWith(to + '/');
+}
 
 export default function App() {
   const location = useLocation();
@@ -48,6 +63,8 @@ export default function App() {
   }, [navigate]);
 
   const isPlayer = location.pathname.startsWith('/player');
+  const heroPage = location.pathname === '/' || location.pathname.startsWith('/movies') || location.pathname.startsWith('/series');
+  const detailPage = location.pathname.startsWith('/detail');
   const pageTitle =
     location.pathname === '/' ? 'Home' :
     location.pathname.startsWith('/movies') ? 'Movies' :
@@ -58,39 +75,49 @@ export default function App() {
     location.pathname.startsWith('/modules') ? 'Modules' :
     location.pathname.startsWith('/settings') ? 'Settings' :
     location.pathname.startsWith('/detail') ? 'Details' : 'Vesper';
+  const contentClass = isPlayer || heroPage ? 'content content-home' : detailPage ? 'content content-detail' : 'content content-page';
+
+  const renderRailItem = (item: { to: string; label: string; icon: string }) => {
+    const active = matches(location.pathname, item.to);
+    const showBadge = item.to === '/downloads' && activeCount > 0;
+    return (
+      <NavLink key={item.to} to={item.to} className={'rail-item' + (active ? ' active' : '')} title={item.label}>
+        <span className="rail-indicator">
+          <span className="rail-icon" aria-hidden="true">{item.icon}</span>
+          {showBadge && <span className="rail-badge">{activeCount > 99 ? '99+' : activeCount}</span>}
+        </span>
+        <span className="rail-label">{item.label}</span>
+      </NavLink>
+    );
+  };
 
   return (
     <div className="app">
       {!isPlayer && (
-        <aside className="sidebar">
-          <div className="logo">Vesper</div>
-          <div className="nav-group-label">Browse</div>
-          <NavLink to="/" end className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🏠 Home</NavLink>
-          <NavLink to="/movies" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🎬 Movies</NavLink>
-          <NavLink to="/series" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>📺 Series</NavLink>
-          <NavLink to="/search" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🔍 Search</NavLink>
-          <div className="nav-group-label">Your stuff</div>
-          <NavLink to="/library" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>📚 Library</NavLink>
-          <NavLink to="/downloads" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>
-            ⬇ Downloads {activeCount > 0 && <span className="badge">{activeCount}</span>}
-          </NavLink>
-          <div className="nav-group-label">App</div>
-          <NavLink to="/modules" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🧩 Modules</NavLink>
-          <NavLink to="/settings" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>⚙ Settings</NavLink>
-        </aside>
+        <nav className="rail" aria-label="Main navigation">
+          <div className="rail-logo" title="Vesper">V</div>
+          {CORE_NAV.map(renderRailItem)}
+          <div className="rail-spacer" />
+          {renderRailItem({ to: '/settings', label: 'Settings', icon: '⚙' })}
+        </nav>
       )}
       <div className="main">
         {!isPlayer && (
           <div className="titlebar">
             <span className="titlebar-title">{pageTitle}</span>
             <div className="controls">
-              <button onClick={() => window.api.window.minimize()}>—</button>
-              <button onClick={() => window.api.window.maximize()}>□</button>
-              <button onClick={() => window.api.window.close()}>✕</button>
+              <button onClick={() => window.api.window.minimize()} aria-label="Minimize">—</button>
+              <button onClick={() => window.api.window.maximize()} aria-label="Maximize">□</button>
+              <button onClick={() => window.api.window.close()} aria-label="Close">✕</button>
             </div>
           </div>
         )}
-        <div className="content">
+        {!isPlayer && !heroPage && (
+          <div className="module-float">
+            <ModuleSwitcher />
+          </div>
+        )}
+        <div className={contentClass}>
           <Routes>
             <Route path="/" element={<Home />} />
             <Route path="/movies" element={<Movies />} />
