@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Home from './pages/Home';
 import Movies from './pages/Movies';
@@ -12,6 +12,8 @@ import Detail from './pages/Detail';
 import Player from './pages/Player';
 import ModuleSwitcher from './components/ModuleSwitcher';
 import { useStore } from './store';
+
+const VESPER_ICON = new URL('./assets/vesper-icon.svg', import.meta.url).href;
 
 const CORE_NAV = [
   { to: '/', label: 'Home', icon: '🏠' },
@@ -32,6 +34,7 @@ export default function App() {
   const navigate = useNavigate();
   const downloads = useStore((s) => s.downloads);
   const activeCount = downloads.filter((d: any) => d.status === 'downloading' || d.status === 'queued').length;
+  const [updateStatus, setUpdateStatus] = useState<any>(null);
 
   useEffect(() => {
     useStore.getState().loadSettings();
@@ -49,6 +52,8 @@ export default function App() {
     window.api.storage.getWatchlist().then((l: any) => useStore.getState().setWatchlist(l || []));
     window.api.onDownloadsUpdate((q: any) => useStore.getState().setDownloads(q));
     window.api.downloads.list().then((q: any) => useStore.getState().setDownloads(q));
+    window.api.updates.status().then(setUpdateStatus);
+    window.api.updates.onStatus(setUpdateStatus);
   }, []);
 
   useEffect(() => {
@@ -95,13 +100,20 @@ export default function App() {
     <div className="app">
       {!isPlayer && (
         <nav className="rail" aria-label="Main navigation">
-          <div className="rail-logo" title="Vesper">V</div>
+          <img className="rail-logo" src={VESPER_ICON} alt="Vesper" title="Vesper" />
           {CORE_NAV.map(renderRailItem)}
           <div className="rail-spacer" />
           {renderRailItem({ to: '/settings', label: 'Settings', icon: '⚙' })}
         </nav>
       )}
       <div className="main">
+        {!isPlayer && updateStatus && (updateStatus.status === 'available' || updateStatus.status === 'downloaded') && (
+          <div className="update-banner">
+            <span>{updateStatus.status === 'available' ? `Update ${updateStatus.availableVersion || ''} available` : `Update ${updateStatus.availableVersion || ''} ready to install`}</span>
+            {updateStatus.status === 'available' && <button className="btn primary" onClick={() => window.api.updates.download()}>Download</button>}
+            {updateStatus.status === 'downloaded' && <button className="btn primary" onClick={() => window.api.updates.install()}>Restart & install</button>}
+          </div>
+        )}
         {!isPlayer && (
           <div className="titlebar">
             <span className="titlebar-title">{pageTitle}</span>

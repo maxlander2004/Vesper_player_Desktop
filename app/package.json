@@ -1,6 +1,6 @@
 {
   "name": "vesper-player-desktop",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Desktop Movie & Series Streaming and Download Application powered by Synthetiq-Modules",
   "main": "out/main/index.js",
   "build": {
@@ -12,6 +12,12 @@
     "files": [
       "out/**/*",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources/icon.png",
+        "to": "icon.png"
+      }
     ],
     "win": {
       "target": "nsis"
@@ -30,7 +36,15 @@
     "linux": {
       "target": "AppImage"
     },
-    "artifactName": "Vesper-${version}-${os}-${arch}.${ext}"
+    "artifactName": "Vesper-${version}-${os}-${arch}.${ext}",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "maxlander2004",
+        "repo": "Vesper_player_Desktop",
+        "releaseType": "release"
+      }
+    ]
   },
   "scripts": {
     "dev": "electron-vite dev",
@@ -43,6 +57,7 @@
   "dependencies": {
     "adm-zip": "^0.5.16",
     "electron-store": "^10.0.0",
+    "electron-updater": "^6.8.11",
     "extract-zip": "^2.0.1",
     "hls.js": "^1.5.15",
     "react": "^18.3.1",

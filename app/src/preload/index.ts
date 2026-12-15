@@ -44,9 +44,19 @@ const api = {
     clearCompleted: () => ipcRenderer.invoke('downloads:clearCompleted'),
     openFile: (id: string) => ipcRenderer.invoke('downloads:openFile', id),
     showInFolder: (id: string) => ipcRenderer.invoke('downloads:showInFolder', id),
+    defaultDir: () => ipcRenderer.invoke('downloads:defaultDir'),
   },
   onDownloadsUpdate: (cb: (q: any) => void) => {
     ipcRenderer.on('downloads:update', (_e, q) => cb(q));
+  },
+  updates: {
+    check: () => ipcRenderer.invoke('updates:check'),
+    download: () => ipcRenderer.invoke('updates:download'),
+    install: () => ipcRenderer.invoke('updates:install'),
+    status: () => ipcRenderer.invoke('updates:status'),
+    onStatus: (cb: (s: any) => void) => {
+      ipcRenderer.on('updates:status', (_e, s) => cb(s));
+    },
   },
 };
 

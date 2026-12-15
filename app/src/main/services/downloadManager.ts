@@ -1,9 +1,12 @@
-import { app, shell } from 'electron';
+import { shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { storage } from './storage';
 import type { DownloadItem } from '../../shared/types';
-import { shouldAutoRetry } from '../../shared/retry';
+import { retryDelay } from '../../shared/retry';
+
+const MAX_ATTEMPTS = 12;
+const STALL_TIMEOUT_MS = 30000;
 
 function genId() { return 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8); }
 
@@ -20,7 +23,8 @@ class DownloadManager {
   init() {
     const saved = storage.getDownloadQueue();
     this.queue = (saved || []).map((d: any) => {
-      if (d.status === 'downloading') d.status = 'paused';
+      // Resume interrupted downloads automatically (for example after an unstable network or app restart).
+      if (d.status === 'downloading' || d.status === 'queued') d.status = 'queued';
       return d;
     });
     this.persist();
@@ -203,7 +207,17 @@ class DownloadManager {
       if (it.downloadedBytes > 0) {
         headers['Range'] = `bytes=${it.downloadedBytes}-`;
       }
+      // Abort the request if the connection stalls with no new data.
+      let stallTimer: NodeJS.Timeout | null = null;
+      const armStallTimer = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => controller.abort(), STALL_TIMEOUT_MS);
+      };
+      const clearStallTimer = () => { if (stallTimer) { clearTimeout(stallTimer); stallTimer = null; } };
+
+      armStallTimer();
       const res = await fetch(it.url, { headers, signal: controller.signal });
+      clearStallTimer();
       if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
       // If server ignored Range and returned full content, restart file from scratch.
       if (it.downloadedBytes > 0 && res.status === 200) {
@@ -222,8 +236,11 @@ class DownloadManager {
       if (!reader) throw new Error('No response body');
 
       const downloadStart = Date.now();
+      let lastEmit = 0;
       while (true) {
+        armStallTimer();
         const { done, value } = await reader.read();
+        clearStallTimer();
         if (done) break;
         if (controller.signal.aborted) throw new Error('Aborted');
         if (!writer.write(Buffer.from(value))) {
@@ -256,14 +273,17 @@ class DownloadManager {
           lastBytes = it.downloadedBytes;
           lastTime = now;
         }
-        this.emit();
+        if (now - lastEmit >= 250) {
+          lastEmit = now;
+          this.emit();
+        }
       }
       writer.end();
       await new Promise<void>((resolve, reject) => {
         writer.on('finish', () => resolve());
         writer.on('error', (err) => reject(err));
       });
-      // atomically promote the completed partial file
+      // Atomically promote the single completed .part file to the final video file.
       try {
         if (fs.existsSync(pp)) {
           if (fs.existsSync(fp)) fs.unlinkSync(fp);
@@ -283,10 +303,12 @@ class DownloadManager {
       if (paused || cancelled) {
         // user action; no retry
       } else {
-        if (shouldAutoRetry(it.attempts || 0, 2)) {
-          const delay = 1000;
+        // Keep the partial file and retry with backoff. This lets downloads finish on unstable networks.
+        try { if (fs.existsSync(pp)) it.downloadedBytes = fs.statSync(pp).size; } catch {}
+        if ((it.attempts || 0) < MAX_ATTEMPTS) {
+          const delay = retryDelay(it.attempts || 1);
           it.status = 'queued';
-          it.error = String(e?.message || e) + ' (retrying)';
+          it.error = `${String(e?.message || e)} (retrying in ${Math.round(delay / 1000)}s)`;
           this.retryPending.add(id);
           this.persist();
           this.emit();
@@ -322,6 +344,7 @@ class DownloadManager {
   playInApp() {
     // handled in renderer
   }
+
 }
 
 export const downloadManager = new DownloadManager();

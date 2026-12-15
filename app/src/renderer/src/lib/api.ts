@@ -7,8 +7,8 @@ export async function getActiveVideoModules(): Promise<string[]> {
   return ids;
 }
 
-export async function searchAll(query: string) {
-  const ids = await getActiveVideoModules();
+export async function searchAll(query: string, opts?: { allModules?: boolean }) {
+  const ids = opts?.allModules ? await window.api.modules.activeVideo() : await getActiveVideoModules();
   const results: any[] = [];
   for (const id of ids) {
     try {

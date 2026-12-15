@@ -92,8 +92,8 @@ export default function Home() {
 
       {!loading && heroItems.length > 0 && <HeroCarousel items={heroItems} mediaType="auto" />}
 
-      <div className={'home-toolbar' + (!loading && heroItems.length === 0 ? ' no-hero' : '')}>
-        <ModuleSwitcher />
+      <div className={'home-toolbar sticky' + (!loading && heroItems.length === 0 ? ' no-hero' : '')}>
+        <ModuleSwitcher collapsible />
       </div>
 
       {!loading && (

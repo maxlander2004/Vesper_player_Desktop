@@ -1,10 +1,20 @@
 import { app, BrowserWindow, ipcMain, dialog, shell } from 'electron';
 import path from 'node:path';
+import fs from 'node:fs';
 import { moduleManager } from './services/moduleManager';
 import { downloadManager } from './services/downloadManager';
 import { storage } from './services/storage';
+import { setUpdateWindow, checkForUpdates, downloadUpdate, installUpdate, getUpdateStatus } from './services/updater';
 
 let mainWindow: BrowserWindow | null = null;
+
+function resolveWindowIcon(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'icon.png'),
+    path.join(app.getAppPath(), 'resources', 'icon.png'),
+  ];
+  return candidates.find((p) => p && fs.existsSync(p));
+}
 
 function createWindow() {
   mainWindow = new BrowserWindow({
@@ -15,6 +25,7 @@ function createWindow() {
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#0d0e12',
+    icon: resolveWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -30,6 +41,7 @@ function createWindow() {
   }
 
   downloadManager.setWindow(mainWindow);
+  setUpdateWindow(mainWindow);
   return mainWindow;
 }
 
@@ -37,10 +49,10 @@ app.whenReady().then(async () => {
   createWindow();
   downloadManager.init();
   await moduleManager.loadAllInstalled();
-  // auto-check updates if enabled
+  // auto-check app updates if enabled
   const settings = storage.getSettings();
   if (settings.autoCheckUpdates) {
-    // noop: renderer triggers
+    setTimeout(() => checkForUpdates(), 5000);
   }
 
   app.on('activate', () => {
@@ -51,6 +63,12 @@ app.whenReady().then(async () => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
+// App updates
+ipcMain.handle('updates:check', () => { checkForUpdates(); return true; });
+ipcMain.handle('updates:download', () => { downloadUpdate(); return true; });
+ipcMain.handle('updates:install', () => { installUpdate(); return true; });
+ipcMain.handle('updates:status', () => getUpdateStatus());
 
 // Window controls
 ipcMain.handle('window:minimize', () => mainWindow?.minimize());
@@ -111,3 +129,4 @@ ipcMain.handle('downloads:resumeAll', () => { downloadManager.resumeAll(); retur
 ipcMain.handle('downloads:clearCompleted', () => { downloadManager.clearCompleted(); return true; });
 ipcMain.handle('downloads:openFile', (_e, id) => { downloadManager.openFile(id); return true; });
 ipcMain.handle('downloads:showInFolder', (_e, id) => { downloadManager.showInFolder(id); return true; });
+ipcMain.handle('downloads:defaultDir', () => app.getPath('downloads'));

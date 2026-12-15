@@ -22,7 +22,7 @@ function readMeta(id: string, entry: any, enabledIds: string[]) {
   };
 }
 
-export default function ModuleSwitcher() {
+export default function ModuleSwitcher({ collapsible = false }: { collapsible?: boolean }) {
   const navigate = useNavigate();
   const location = useLocation();
   const selectedId = useStore((s) => s.activeSourceId);
@@ -30,6 +30,17 @@ export default function ModuleSwitcher() {
   const [enabledIds, setEnabledIds] = useState<string[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [open, setOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    if (!collapsible) { setCollapsed(false); return; }
+    const scroller = document.querySelector('.content');
+    if (!scroller) return;
+    const onScroll = () => setCollapsed(scroller.scrollTop > 120);
+    onScroll();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => scroller.removeEventListener('scroll', onScroll);
+  }, [collapsible]);
 
   const loadSources = useCallback(async () => {
     try {
@@ -96,12 +107,23 @@ export default function ModuleSwitcher() {
 
   return (
     <>
-      <button className="module-pill" onClick={openModal} title="Switch source module">
-        <span className="module-pill-puzzle" aria-hidden="true">🧩</span>
-        <span className="module-pill-name">
-          {labelMeta ? labelMeta.name : loaded ? 'No source' : 'Loading source…'}
+      <button
+        className={'module-pill' + (collapsed ? ' collapsed' : '')}
+        onClick={openModal}
+        title={labelMeta ? `${labelMeta.name}${labelMeta.version ? ` v${labelMeta.version}` : ''}` : 'Switch source module'}
+        aria-label={labelMeta ? `Switch source module. Current: ${labelMeta.name}` : 'Switch source module'}
+      >
+        <span className="module-pill-puzzle" aria-hidden="true">
+          {labelMeta?.iconUrl ? <img src={labelMeta.iconUrl} alt="" /> : '🧩'}
         </span>
-        {labelMeta?.version && <span className="module-pill-version">{labelMeta.version}</span>}
+        {!collapsed && (
+          <>
+            <span className="module-pill-name">
+              {labelMeta ? labelMeta.name : loaded ? 'No source' : 'Loading source…'}
+            </span>
+            {labelMeta?.version && <span className="module-pill-version">{labelMeta.version}</span>}
+          </>
+        )}
       </button>
 
       {open && (

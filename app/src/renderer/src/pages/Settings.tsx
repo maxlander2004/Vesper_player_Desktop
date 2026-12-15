@@ -1,11 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { DEFAULT_SETTINGS } from '../../../shared/types';
+import { ModuleManagerPanel } from './Modules';
 
 export default function Settings() {
   const settings = useStore((s) => s.settings);
   const setSettings = (s: any) => useStore.getState().setSettings(s);
   const [local, setLocal] = useState<any>(null);
+  const [updateStatus, setUpdateStatus] = useState<any>(null);
+  useEffect(() => {
+    if (!window.api?.updates) return;
+    window.api.updates.status().then(setUpdateStatus).catch(() => {});
+    window.api.updates.onStatus(setUpdateStatus);
+  }, []);
   const localRef = useRef<any>(null);
   const saveToken = useRef(0);
   const writeQueue = useRef<Promise<unknown>>(Promise.resolve());
@@ -49,6 +56,12 @@ export default function Settings() {
 
   return (
     <div>
+      <div className="settings-section">
+        <h3>Modules — Download & Manage</h3>
+        <p className="settings-help">Add a module repository, then install, update, enable, disable or remove modules here.</p>
+        <ModuleManagerPanel />
+      </div>
+
       <div className="settings-section">
         <h3>Modules & Repository</h3>
         <div className="settings-row">
@@ -104,7 +117,7 @@ export default function Settings() {
         <div className="settings-row">
           <span>Download directory</span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <input className="input" style={{ width: 300 }} value={local.downloadDir} readOnly />
+            <input className="input" style={{ width: 300 }} value={local.downloadDir} placeholder="Choose a folder" readOnly />
             <button className="btn" onClick={browseDir}>Browse</button>
           </div>
         </div>
@@ -190,6 +203,20 @@ export default function Settings() {
             alert('Imported');
           }} />
         </div>
+      </div>
+
+      <div className="settings-section">
+        <h3>App Updates</h3>
+        <div className="settings-row">
+          <span>Current version: {updateStatus?.version || '—'}</span>
+          <button className="btn" onClick={() => window.api.updates.check()}>Check for updates</button>
+        </div>
+        <div className="settings-row">
+          <span>Status: {updateStatus?.status || 'idle'}{updateStatus?.availableVersion ? ` (${updateStatus.availableVersion})` : ''}{updateStatus?.progress != null && updateStatus.status === 'downloading' ? ` ${Math.round(updateStatus.progress)}%` : ''}</span>
+          {updateStatus?.status === 'available' && <button className="btn primary" onClick={() => window.api.updates.download()}>Download update</button>}
+          {updateStatus?.status === 'downloaded' && <button className="btn primary" onClick={() => window.api.updates.install()}>Restart and install</button>}
+        </div>
+        {updateStatus?.error && <p className="settings-help" style={{ color: 'var(--danger, #ff6b6b)' }}>{updateStatus.error}</p>}
       </div>
 
       <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
