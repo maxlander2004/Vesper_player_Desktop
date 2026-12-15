@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useStore } from '../store';
 import { DEFAULT_SETTINGS } from '../../../shared/types';
 
@@ -6,14 +6,41 @@ export default function Settings() {
   const settings = useStore((s) => s.settings);
   const setSettings = (s: any) => useStore.getState().setSettings(s);
   const [local, setLocal] = useState<any>(null);
+  const localRef = useRef<any>(null);
+  const saveToken = useRef(0);
+  const writeQueue = useRef<Promise<unknown>>(Promise.resolve());
 
-  useEffect(() => { setLocal({ ...settings }); }, [settings]);
+  useEffect(() => {
+    const next = { ...settings };
+    localRef.current = next;
+    setLocal(next);
+  }, [settings]);
 
   if (!local) return null;
 
-  const persist = async (next: any) => { await window.api.storage.setSettings(next); setSettings(next); };
-  const update = (patch: any) => { const next = { ...local, ...patch }; setLocal(next); void persist(next); };
-  const save = async () => { await persist(local); };
+  // Writes run in order, and only the newest write updates the shared store.
+  const persist = async (next: any) => {
+    const token = ++saveToken.current;
+    writeQueue.current = writeQueue.current
+      .then(() => window.api.storage.setSettings(next))
+      .catch((err) => console.error('settings save failed', err));
+    await writeQueue.current;
+    if (token === saveToken.current) setSettings(next);
+  };
+  const update = (patch: any) => {
+    const base = localRef.current || {};
+    const next = { ...base, ...(typeof patch === 'function' ? patch(base) : patch) };
+    localRef.current = next;
+    setLocal(next);
+    void persist(next);
+  };
+  const save = async () => { await persist(localRef.current || local); };
+  const resetDefaults = () => {
+    const next = { ...DEFAULT_SETTINGS };
+    localRef.current = next;
+    setLocal(next);
+    void persist(next);
+  };
 
   const browseDir = async () => {
     const d = await window.api.dialog.selectDir();
@@ -30,11 +57,11 @@ export default function Settings() {
         </div>
         <div className="settings-row">
           <span>Auto-check updates</span>
-          <div className={'toggle' + (local.autoCheckUpdates ? ' on' : '')} onClick={() => update({ autoCheckUpdates: !local.autoCheckUpdates })} />
+          <div className={'toggle' + (local.autoCheckUpdates ? ' on' : '')} onClick={() => update((cur: any) => ({ autoCheckUpdates: !cur.autoCheckUpdates }))} />
         </div>
         <div className="settings-row">
           <span>Checksum verification enforcement</span>
-          <div className={'toggle' + (local.checksumVerification ? ' on' : '')} onClick={() => update({ checksumVerification: !local.checksumVerification })} />
+          <div className={'toggle' + (local.checksumVerification ? ' on' : '')} onClick={() => update((cur: any) => ({ checksumVerification: !cur.checksumVerification }))} />
         </div>
       </div>
 
@@ -54,7 +81,7 @@ export default function Settings() {
         </div>
         <div className="settings-row">
           <span>Auto-play next episode</span>
-          <div className={'toggle' + (local.autoPlayNext ? ' on' : '')} onClick={() => update({ autoPlayNext: !local.autoPlayNext })} />
+          <div className={'toggle' + (local.autoPlayNext ? ' on' : '')} onClick={() => update((cur: any) => ({ autoPlayNext: !cur.autoPlayNext }))} />
         </div>
         <div className="settings-row">
           <span>Default playback speed</span>
@@ -68,7 +95,7 @@ export default function Settings() {
         </div>
         <div className="settings-row">
           <span>Resume from last position</span>
-          <div className={'toggle' + (local.resumeFromLast ? ' on' : '')} onClick={() => update({ resumeFromLast: !local.resumeFromLast })} />
+          <div className={'toggle' + (local.resumeFromLast ? ' on' : '')} onClick={() => update((cur: any) => ({ resumeFromLast: !cur.resumeFromLast }))} />
         </div>
       </div>
 
@@ -127,11 +154,11 @@ export default function Settings() {
         </div>
         <div className="settings-row">
           <span>Hardware acceleration</span>
-          <div className={'toggle' + (local.hardwareAcceleration ? ' on' : '')} onClick={() => update({ hardwareAcceleration: !local.hardwareAcceleration })} />
+          <div className={'toggle' + (local.hardwareAcceleration ? ' on' : '')} onClick={() => update((cur: any) => ({ hardwareAcceleration: !cur.hardwareAcceleration }))} />
         </div>
         <div className="settings-row">
           <span>Launch to tray</span>
-          <div className={'toggle' + (local.launchToTray ? ' on' : '')} onClick={() => update({ launchToTray: !local.launchToTray })} />
+          <div className={'toggle' + (local.launchToTray ? ' on' : '')} onClick={() => update((cur: any) => ({ launchToTray: !cur.launchToTray }))} />
         </div>
       </div>
 
@@ -158,6 +185,7 @@ export default function Settings() {
             const text = await f.text();
             await window.api.storage.importData(JSON.parse(text));
             const s = await window.api.storage.getSettings();
+            localRef.current = { ...s };
             setSettings(s); setLocal({ ...s });
             alert('Imported');
           }} />
@@ -166,7 +194,7 @@ export default function Settings() {
 
       <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
         <button className="btn primary" onClick={save}>Save Settings</button>
-        <button className="btn" onClick={() => { const next = { ...DEFAULT_SETTINGS }; setLocal(next); void persist(next); }}>Reset to Defaults</button>
+        <button className="btn" onClick={resetDefaults}>Reset to Defaults</button>
       </div>
     </div>
   );

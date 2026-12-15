@@ -46,9 +46,10 @@ export default function Detail() {
   }, [sourceModule, decoded, isMovie]);
 
   const toggleWatchlist = () => {
-    const cur = useStore.getState().watchlist;
-    if (cur.includes(decoded)) setWatchlist(cur.filter((x: any) => x !== decoded));
-    else setWatchlist([...cur, decoded]);
+    const cur = useStore.getState().watchlist || [];
+    const next = cur.includes(decoded) ? cur.filter((x: any) => x !== decoded) : [...cur, decoded];
+    setWatchlist(next);
+    window.api.storage.setWatchlist(next);
   };
 
   const playMovie = async () => {
@@ -130,79 +131,89 @@ export default function Detail() {
 
   const inWatchlist = watchlist.includes(decoded);
 
+  const title = details.title || details.name;
+  const meta = [
+    details.year,
+    details.status,
+    details.episodes ? `${details.episodes} episodes` : (isMovie ? 'Film' : ''),
+    sourceModule,
+  ].filter(Boolean).join('  ·  ');
+
   return (
     <div>
-      <div style={{ position: 'relative', height: 360, borderRadius: 12, overflow: 'hidden', marginBottom: 24 }}>
-        {(details.backdrop || details.image) && <img src={details.backdrop || details.image} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
-        <div style={{ position: 'absolute', inset: 0, background: 'linear-gradient(90deg, rgba(10,10,15,.95), transparent)' }} />
-        <div style={{ position: 'absolute', bottom: 24, left: 24, maxWidth: '60%' }}>
-          <h1 style={{ margin: '0 0 8px', fontSize: 32 }}>{details.title || details.name}</h1>
-          <div style={{ marginBottom: 8 }}>
-            {details.year && <span className="badge">{details.year}</span>}
-            {details.status && <span className="badge">{details.status}</span>}
-            {details.episodes && <span className="badge">{details.episodes} eps</span>}
-            <span className="badge">{sourceModule}</span>
-          </div>
-          <p style={{ color: '#cfcfe6' }}>{details.synopsis || details.description}</p>
-          <div style={{ display: 'flex', gap: 10, marginTop: 12, flexWrap: 'wrap' }}>
-            <button className="btn primary" onClick={isMovie ? playMovie : () => episodes[0] && playEpisode(episodes[0])}>Watch</button>
-            <button className="btn" onClick={isMovie ? queueDownloadMovie : () => {}}>Download</button>
-            <button className="btn ghost" onClick={toggleWatchlist}>{inWatchlist ? '★ In Watchlist' : '+ Watchlist'}</button>
-            <select className="input" style={{ width: 120 }} value={lang} onChange={(e) => setLang(e.target.value)}>
-              <option value="sub">Sub</option>
-              <option value="dub">Dub</option>
-            </select>
-            <select className="input" style={{ width: 120 }} value={quality} onChange={(e) => setQuality(e.target.value)}>
-              {['320p','360p','480p','720p','1080p','1440p','2160p'].map((q) => <option key={q}>{q}</option>)}
-            </select>
-          </div>
-        </div>
+      <div className="detail-banner">
+        {(details.backdrop || details.image)
+          ? <img src={details.backdrop || details.image} alt={title} />
+          : <div className="poster-fallback" style={{ aspectRatio: 'auto', height: '100%' }}>{title}</div>}
+        <div className="detail-fade" />
       </div>
 
-      {!isMovie && (
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-            <h2 style={{ margin: 0 }}>Episodes</h2>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="btn" onClick={() => setSelectedEps(new Set(episodes.map((_, i) => i)))}>Select All</button>
-              <button className="btn" disabled={episodes.length === 0} onClick={queueDownloadAll}>Download All</button>
-              <button className="btn primary" disabled={selectedEps.size === 0} onClick={queueDownloadSelected}>Download Selected ({selectedEps.size})</button>
-            </div>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {episodes.map((ep, i) => (
-              <div key={ep.id || i} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 12, background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
-                <input type="checkbox" checked={selectedEps.has(i)} onChange={(e) => {
-                  const s = new Set(selectedEps);
-                  if (e.target.checked) s.add(i); else s.delete(i);
-                  setSelectedEps(s);
-                }} />
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 600 }}>Episode {ep.number} {ep.title && ep.title !== `Episode ${ep.number}` ? `— ${ep.title}` : ''}</div>
-                  {ep.duration && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{ep.duration}s</div>}
-                </div>
-                <button className="btn" onClick={() => playEpisode(ep)}>Play</button>
-                <button className="btn ghost" onClick={async () => {
-                  if (!sourceModule) return;
-                  const stream = await extractStream(sourceModule, ep.href, lang);
-                  const settings = useStore.getState().settings;
-                  const q = pickQuality(stream?.qualities || [], quality, settings.downloadFallback || 'closest');
-                  if (!q) { alert('Preferred quality unavailable and fallback disabled'); return; }
-                  const dir = settings.downloadDir || '';
-                  if (!dir) { alert('Set download directory'); return; }
-                  await window.api.downloads.add({
-                    title: details?.title, episodeInfo: `E${String(ep.number).padStart(2,'0')}`, sourceModule, quality: q?.label || quality,
-                    url: q?.url || stream?.url, headers: q?.headers || stream?.headers,
-                    destination: `${dir}/${details?.title}/S01`, filename: `E${String(ep.number).padStart(2,'0')} [${q?.label || quality}].mp4`,
-                    mediaId: decoded, mediaType: 'series', season: 1, episode: ep.number,
-                  });
-                }}>Download</button>
-              </div>
-            ))}
-          </div>
-          {episodes.length === 0 && <div className="empty"><h3>No episodes</h3></div>}
+      <div className="detail-body">
+        <h1 className="detail-title">{title}</h1>
+        {meta && <div className="detail-meta">{meta}</div>}
+        {(details.synopsis || details.description) && (
+          <p className="detail-overview">{details.synopsis || details.description}</p>
+        )}
+
+        <div className="detail-actions">
+          <button className="btn primary" onClick={isMovie ? playMovie : () => episodes[0] && playEpisode(episodes[0])}>▶ Watch</button>
+          <button className="btn" onClick={isMovie ? queueDownloadMovie : queueDownloadAll}>⬇ Download</button>
+          <button className="btn" onClick={toggleWatchlist}>{inWatchlist ? '★ In Watchlist' : '＋ Watchlist'}</button>
+          <select className="input" value={lang} onChange={(e) => setLang(e.target.value)}>
+            <option value="sub">Sub</option>
+            <option value="dub">Dub</option>
+          </select>
+          <select className="input" value={quality} onChange={(e) => setQuality(e.target.value)}>
+            {['320p','360p','480p','720p','1080p','1440p','2160p'].map((q) => <option key={q}>{q}</option>)}
+          </select>
         </div>
-      )}
+
+        {!isMovie && (
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12, gap: 10, flexWrap: 'wrap' }}>
+              <h2 style={{ margin: 0, fontSize: 18 }}>Episodes</h2>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button className="btn small ghost" onClick={() => setSelectedEps(new Set(episodes.map((_, i) => i)))}>Select All</button>
+                <button className="btn small" disabled={episodes.length === 0} onClick={queueDownloadAll}>Download All</button>
+                <button className="btn small primary" disabled={selectedEps.size === 0} onClick={queueDownloadSelected}>Download Selected ({selectedEps.size})</button>
+              </div>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {episodes.map((ep, i) => (
+                <div key={ep.id || i} className="episode-row">
+                  <input type="checkbox" checked={selectedEps.has(i)} onChange={(e) => {
+                    const s = new Set(selectedEps);
+                    if (e.target.checked) s.add(i); else s.delete(i);
+                    setSelectedEps(s);
+                  }} />
+                  <div className="episode-number">{ep.number}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ep.title && ep.title !== `Episode ${ep.number}` ? ep.title : `Episode ${ep.number}`}</div>
+                    {ep.duration && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{ep.duration}s</div>}
+                  </div>
+                  <button className="btn small primary" onClick={() => playEpisode(ep)}>Play</button>
+                  <button className="btn small ghost" onClick={async () => {
+                    if (!sourceModule) return;
+                    const stream = await extractStream(sourceModule, ep.href, lang);
+                    const settings = useStore.getState().settings;
+                    const q = pickQuality(stream?.qualities || [], quality, settings.downloadFallback || 'closest');
+                    if (!q) { alert('Preferred quality unavailable and fallback disabled'); return; }
+                    const dir = settings.downloadDir || '';
+                    if (!dir) { alert('Set download directory'); return; }
+                    await window.api.downloads.add({
+                      title: details?.title, episodeInfo: `E${String(ep.number).padStart(2,'0')}`, sourceModule, quality: q?.label || quality,
+                      url: q?.url || stream?.url, headers: q?.headers || stream?.headers,
+                      destination: `${dir}/${details?.title}/S01`, filename: `E${String(ep.number).padStart(2,'0')} [${q?.label || quality}].mp4`,
+                      mediaId: decoded, mediaType: 'series', season: 1, episode: ep.number,
+                    });
+                  }}>Download</button>
+                </div>
+              ))}
+            </div>
+            {episodes.length === 0 && <div className="empty"><div className="empty-icon">📺</div><h3>No episodes</h3></div>}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

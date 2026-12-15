@@ -20,7 +20,10 @@ export default function Movies() {
   return (
     <div>
       <div style={{ display: 'flex', gap: 12, marginBottom: 20 }}>
-        <input className="input" placeholder="Search movies..." value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load(q)} />
+        <div className="search-bar">
+          <span className="search-icon">🔍</span>
+          <input placeholder="Search movies..." value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load(q)} />
+        </div>
         <button className="btn primary" onClick={() => load(q)}>Search</button>
       </div>
       {loading && <div className="grid">{Array.from({ length: 12 }).map((_, i) => <div key={i} className="skeleton" style={{ height: 260 }} />)}</div>}
@@ -28,7 +31,7 @@ export default function Movies() {
         <div className="grid">
           {items.map((it) => (
             <div key={it.href} className="card" onClick={() => navigate(`/detail/movie/${encodeURIComponent(it.href)}`)}>
-              {it.image && <img src={it.image} alt={it.title} loading="lazy" />}
+              {it.image ? <img src={it.image} alt={it.title} loading="lazy" /> : <div className="poster-fallback">{it.title}</div>}
               <div className="meta">
                 <div className="title">{it.title}</div>
                 <div className="sub">{it.year} • {it.sourceModule}</div>

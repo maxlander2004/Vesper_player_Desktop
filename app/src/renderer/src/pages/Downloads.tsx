@@ -27,7 +27,7 @@ export default function Downloads() {
       <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
         <button className="btn" onClick={() => window.api.downloads.pauseAll()}>Pause All</button>
         <button className="btn" onClick={() => window.api.downloads.resumeAll()}>Resume All</button>
-        <button className="btn" onClick={() => window.api.downloads.clearCompleted()}>Clear Completed</button>
+        <button className="btn ghost" onClick={() => window.api.downloads.clearCompleted()}>Clear Completed</button>
       </div>
       <div className="tabs">
         <button className={'tab' + (tab === 'active' ? ' active' : '')} onClick={() => setTab('active')}>Active ({active.length})</button>
@@ -36,7 +36,7 @@ export default function Downloads() {
       </div>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {list.map((d: any) => (
-          <div key={d.id} style={{ padding: 14, background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)' }}>
+          <div key={d.id} className="list-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
               <div>
                 <div style={{ fontWeight: 600 }}>{d.title}</div>
@@ -49,21 +49,21 @@ export default function Downloads() {
               <span>{fmtBytes(d.downloadedBytes)} / {fmtBytes(d.totalBytes)} • {d.speed?.toFixed(2)} MB/s • ETA {fmtTime(d.eta)}</span>
               <span>{d.totalBytes ? Math.round((d.downloadedBytes / d.totalBytes) * 100) : 0}%</span>
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {d.status === 'downloading' && <button className="btn" onClick={() => window.api.downloads.pause(d.id)}>Pause</button>}
-              {d.status === 'paused' && <button className="btn" onClick={() => window.api.downloads.resume(d.id)}>Resume</button>}
-              {d.status === 'failed' && <button className="btn" onClick={() => window.api.downloads.retry(d.id)}>Retry</button>}
-              {d.status !== 'completed' && <button className="btn ghost" onClick={() => window.api.downloads.cancel(d.id)}>Cancel</button>}
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {d.status === 'downloading' && <button className="btn small" onClick={() => window.api.downloads.pause(d.id)}>Pause</button>}
+              {d.status === 'paused' && <button className="btn small primary" onClick={() => window.api.downloads.resume(d.id)}>Resume</button>}
+              {d.status === 'failed' && <button className="btn small" onClick={() => window.api.downloads.retry(d.id)}>Retry</button>}
+              {d.status !== 'completed' && <button className="btn small ghost" onClick={() => window.api.downloads.cancel(d.id)}>Cancel</button>}
               {d.status === 'completed' && <>
-                <button className="btn" onClick={() => window.api.downloads.openFile(d.id)}>Open</button>
-                <button className="btn ghost" onClick={() => window.api.downloads.showInFolder(d.id)}>Show in Folder</button>
+                <button className="btn small primary" onClick={() => window.api.downloads.openFile(d.id)}>Open</button>
+                <button className="btn small ghost" onClick={() => window.api.downloads.showInFolder(d.id)}>Show in Folder</button>
               </>}
-              <button className="btn ghost" onClick={() => window.api.downloads.remove(d.id)}>Remove</button>
+              <button className="btn small ghost" onClick={() => window.api.downloads.remove(d.id)}>Remove</button>
             </div>
             {d.error && <div style={{ color: 'var(--bad)', fontSize: 12, marginTop: 6 }}>{d.error}</div>}
           </div>
         ))}
-        {list.length === 0 && <div className="empty"><h3>Nothing here</h3></div>}
+        {list.length === 0 && <div className="empty"><div className="empty-icon">⬇</div><h3>Nothing here</h3><p>Downloads you start will show up here.</p></div>}
       </div>
     </div>
   );

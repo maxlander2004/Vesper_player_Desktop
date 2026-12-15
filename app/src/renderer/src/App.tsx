@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Routes, Route, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Home from './pages/Home';
 import Movies from './pages/Movies';
 import Series from './pages/Series';
@@ -48,20 +48,33 @@ export default function App() {
   }, [navigate]);
 
   const isPlayer = location.pathname.startsWith('/player');
+  const pageTitle =
+    location.pathname === '/' ? 'Home' :
+    location.pathname.startsWith('/movies') ? 'Movies' :
+    location.pathname.startsWith('/series') ? 'Series' :
+    location.pathname.startsWith('/search') ? 'Search' :
+    location.pathname.startsWith('/library') ? 'Library' :
+    location.pathname.startsWith('/downloads') ? 'Downloads' :
+    location.pathname.startsWith('/modules') ? 'Modules' :
+    location.pathname.startsWith('/settings') ? 'Settings' :
+    location.pathname.startsWith('/detail') ? 'Details' : 'Vesper';
 
   return (
     <div className="app">
       {!isPlayer && (
         <aside className="sidebar">
           <div className="logo">Vesper</div>
-          <NavLink to="/" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🏠 Home</NavLink>
+          <div className="nav-group-label">Browse</div>
+          <NavLink to="/" end className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🏠 Home</NavLink>
           <NavLink to="/movies" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🎬 Movies</NavLink>
           <NavLink to="/series" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>📺 Series</NavLink>
           <NavLink to="/search" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🔍 Search</NavLink>
+          <div className="nav-group-label">Your stuff</div>
           <NavLink to="/library" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>📚 Library</NavLink>
           <NavLink to="/downloads" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>
             ⬇ Downloads {activeCount > 0 && <span className="badge">{activeCount}</span>}
           </NavLink>
+          <div className="nav-group-label">App</div>
           <NavLink to="/modules" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>🧩 Modules</NavLink>
           <NavLink to="/settings" className={({isActive}) => 'nav-item' + (isActive ? ' active' : '')}>⚙ Settings</NavLink>
         </aside>
@@ -69,7 +82,7 @@ export default function App() {
       <div className="main">
         {!isPlayer && (
           <div className="titlebar">
-            <span style={{ fontWeight: 600, fontSize: 13, color: '#9a9ab0' }}>Vesper Player</span>
+            <span className="titlebar-title">{pageTitle}</span>
             <div className="controls">
               <button onClick={() => window.api.window.minimize()}>—</button>
               <button onClick={() => window.api.window.maximize()}>□</button>
@@ -89,6 +102,7 @@ export default function App() {
             <Route path="/settings" element={<Settings />} />
             <Route path="/detail/:type/:id" element={<Detail />} />
             <Route path="/player" element={<Player />} />
+            <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </div>
       </div>

@@ -9,6 +9,7 @@ export default function Home() {
   const [hero, setHero] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const watchProgress = useStore((s) => s.watchProgress);
+  const watchlist = useStore((s) => s.watchlist) || [];
 
   useEffect(() => {
     (async () => {
@@ -33,6 +34,16 @@ export default function Home() {
     if (!prev || (p.updatedAt || 0) > (prev.updatedAt || 0)) seriesProgress.set(key, p);
   });
   const continueItems = Array.from(seriesProgress.values()).slice(0, 12);
+  const heroType = (hero?.format || '').toUpperCase() === 'MOVIE' ? 'movie' : 'series';
+  const openHero = () => { if (hero) navigate(`/detail/${heroType}/${encodeURIComponent(hero.href)}`); };
+  const heroSaved = hero ? watchlist.includes(hero.href) : false;
+  const toggleHeroWatchlist = () => {
+    if (!hero) return;
+    const cur = useStore.getState().watchlist || [];
+    const next = cur.includes(hero.href) ? cur.filter((x: any) => x !== hero.href) : [...cur, hero.href];
+    useStore.getState().setWatchlist(next);
+    window.api.storage.setWatchlist(next);
+  };
 
   return (
     <div>
@@ -42,13 +53,14 @@ export default function Home() {
           {hero.image && <img className="bg" src={hero.image} alt={hero.title} />}
           <div className="overlay" />
           <div className="info">
-            <span className="badge type">Series</span>
-            {hero.year && <span className="badge">{hero.year}</span>}
             <h1>{hero.title}</h1>
-            <p style={{ color: '#cfcfe6', maxWidth: 520 }}>{hero.description?.slice(0, 180)}</p>
-            <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
-              <button className="btn primary" onClick={() => navigate(`/detail/series/${encodeURIComponent(hero.href)}`)}>Play Now</button>
-              <button className="btn" onClick={() => navigate(`/detail/series/${encodeURIComponent(hero.href)}`)}>View Details</button>
+            <div className="hero-meta">
+              {[hero.year, hero.rating ? `★ ${Number(hero.rating).toFixed(1)}` : '', hero.format].filter(Boolean).join(' • ')}
+            </div>
+            <div className="hero-actions">
+              <button className="hero-action" onClick={toggleHeroWatchlist}><span>{heroSaved ? '✓' : '＋'}</span>{heroSaved ? 'In My List' : 'My List'}</button>
+              <button className="hero-play" onClick={openHero}>▶ Play</button>
+              <button className="hero-action" onClick={openHero}><span>ⓘ</span>Info</button>
             </div>
           </div>
         </div>
@@ -69,7 +81,7 @@ export default function Home() {
           </div>
         </div>
       )}
-      {sections.map((sec) => (
+      {sections.filter((sec) => sec.style !== 'hero').map((sec) => (
         <div key={sec.id + sec.sourceModule} className="row">
           <div className="row-header">
             <span className="row-title">{sec.title}</span>
@@ -77,7 +89,7 @@ export default function Home() {
           <div className="row-track">
             {(sec.items || []).map((item: any) => (
               <div key={item.href || item.id} className="card" style={{ minWidth: 150 }} onClick={() => navigate(`/detail/${(item.format || '').toUpperCase() === 'MOVIE' ? 'movie' : 'series'}/${encodeURIComponent(item.href)}`)}>
-                {item.image && <img src={item.image} alt={item.title} loading="lazy" />}
+                {item.image ? <img src={item.image} alt={item.title} loading="lazy" /> : <div className="poster-fallback">{item.title}</div>}
                 <div className="meta">
                   <div className="title">{item.title}</div>
                   <div className="sub">{item.year || ''}</div>

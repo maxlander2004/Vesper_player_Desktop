@@ -27,17 +27,23 @@ export default function Search() {
 
   const sources = Array.from(new Set(items.map((i) => i.sourceModule)));
 
+  const typeLabels: Record<string, string> = { all: 'All', movie: 'Movies', series: 'TV' };
+
   return (
     <div>
-      <div style={{ display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
-        <input className="input" style={{ flex: 1, minWidth: 200 }} placeholder="Search movies & series..." value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} />
+      <div style={{ display: 'flex', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
+        <div className="search-bar">
+          <span className="search-icon">🔍</span>
+          <input placeholder="Search movies, series, anime" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && run()} />
+          {q && <button className="btn ghost small" onClick={() => setQ('')}>✕</button>}
+        </div>
         <button className="btn primary" onClick={run}>Search</button>
       </div>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', gap: 8, marginBottom: 20, flexWrap: 'wrap', alignItems: 'center' }}>
         {(['all', 'movie', 'series'] as const).map((t) => (
-          <button key={t} className={'tab' + (type === t ? ' active' : '')} onClick={() => setType(t)}>{t}</button>
+          <button key={t} className={'tab' + (type === t ? ' active' : '')} onClick={() => setType(t)}>{typeLabels[t]}</button>
         ))}
-        <select className="input" style={{ width: 200 }} value={source} onChange={(e) => setSource(e.target.value)}>
+        <select className="input" value={source} onChange={(e) => setSource(e.target.value)}>
           <option value="all">All sources</option>
           {sources.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
@@ -47,7 +53,7 @@ export default function Search() {
         <div className="grid">
           {items.map((it) => (
             <div key={it.href} className="card" onClick={() => navigate(`/detail/${(it.format || '').toUpperCase() === 'MOVIE' ? 'movie' : 'series'}/${encodeURIComponent(it.href)}`)}>
-              {it.image && <img src={it.image} alt={it.title} loading="lazy" />}
+              {it.image ? <img src={it.image} alt={it.title} loading="lazy" /> : <div className="poster-fallback">{it.title}</div>}
               <div className="meta">
                 <div className="title">{it.title}</div>
                 <div className="sub">{it.year} • {it.sourceModule}</div>
@@ -56,8 +62,8 @@ export default function Search() {
           ))}
         </div>
       )}
-      {!loading && searched && items.length === 0 && <div className="empty"><h3>No results</h3><p>Try another keyword.</p></div>}
-      {!searched && <div className="empty"><h3>Search your catalogue</h3><p>Type a title and press Enter.</p></div>}
+      {!loading && searched && items.length === 0 && <div className="empty"><div className="empty-icon">🔍</div><h3>No results</h3><p>Try another keyword.</p></div>}
+      {!searched && <div className="empty"><div className="empty-icon">🔍</div><h3>Search your catalogue</h3><p>Type a title and press Enter.</p></div>}
     </div>
   );
 }

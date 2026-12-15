@@ -95,7 +95,7 @@ export default function Modules() {
       {loading && <div className="skeleton" style={{ height: 200 }} />}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         {modules.map((m) => (
-          <div key={m.moduleId} style={{ padding: 14, background: 'var(--surface)', borderRadius: 8, border: '1px solid var(--border)', display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div key={m.moduleId} className="list-card" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
             {m.presentation?.iconUrl && <img src={m.presentation.iconUrl} style={{ width: 40, height: 40, borderRadius: 8 }} />}
             <div style={{ flex: 1 }}>
               <div style={{ fontWeight: 600 }}>{m.name} <span className={'status-badge ' + statusClass(m.status)}>{m.status}</span></div>
