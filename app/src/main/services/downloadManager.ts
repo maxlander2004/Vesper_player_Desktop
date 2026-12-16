@@ -10,6 +10,7 @@ import { storage } from './storage';
 import { moduleManager } from './moduleManager';
 import type { DownloadItem } from '../../shared/types';
 import { retryDelay } from '../../shared/retry';
+import { findBlockingDownload, qualityLabelFromHeight } from '../../shared/downloads';
 
 const MAX_ATTEMPTS = 12;
 const STALL_TIMEOUT_MS = 30000;
@@ -28,6 +29,37 @@ function resolveFfmpeg(): string | null {
 }
 
 function genId() { return 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8); }
+
+// Read the real video height from the finished file. ffmpeg prints stream info to stderr.
+function probeVideoHeight(ffmpegPath: string, filePath: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    let stderr = '';
+    let settled = false;
+    const done = (val: number | null) => { if (!settled) { settled = true; resolve(val); } };
+    let child: ReturnType<typeof spawn>;
+    try {
+      child = spawn(ffmpegPath, ['-hide_banner', '-i', filePath], { windowsHide: true });
+    } catch {
+      done(null);
+      return;
+    }
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} done(null); }, 15000);
+    child.stderr?.on('data', (d) => { stderr = (stderr + String(d)).slice(-4000); });
+    child.on('error', () => { clearTimeout(timer); done(null); });
+    child.on('close', () => {
+      clearTimeout(timer);
+      for (const line of stderr.split(/\r?\n/)) {
+        if (!/Video:/i.test(line)) continue;
+        const m = line.match(/(\d{2,5})x(\d{2,5})/);
+        if (m) {
+          const height = parseInt(m[2], 10);
+          if (height >= 200 && height <= 4320) { done(height); return; }
+        }
+      }
+      done(null);
+    });
+  });
+}
 
 class DownloadManager {
   private queue: DownloadItem[] = [];
@@ -61,6 +93,16 @@ class DownloadManager {
   list() { return this.queue; }
 
   add(item: Partial<DownloadItem>) {
+    if (item.mediaId) {
+      const existing = findBlockingDownload(this.queue, {
+        mediaId: item.mediaId,
+        mediaType: item.mediaType,
+        season: item.season,
+        episode: item.episode,
+        episodeHref: item.episodeHref,
+      });
+      if (existing) return { ...existing, duplicate: true };
+    }
     const di: DownloadItem = {
       id: genId(),
       title: item.title || 'Download',
@@ -233,8 +275,8 @@ class DownloadManager {
         headers['Range'] = `bytes=${it.downloadedBytes}-`;
       }
       if (urlLooksHls) {
-        await this.downloadHls(it, controller, fp, pp, headers);
-        await this.complete(it, fp);
+        const finalPath = await this.downloadHls(it, controller, fp, pp, headers);
+        await this.complete(it, finalPath);
         return;
       }
       // Abort the request if the connection stalls with no new data.
@@ -269,8 +311,8 @@ class DownloadManager {
       // HLS video (.m3u8) must be downloaded as segments and joined into one video file.
       if (urlLooksHls || contentType.includes('mpegurl')) {
         try { await res.body?.cancel(); } catch {}
-        await this.downloadHls(it, controller, fp, pp, headers);
-        await this.complete(it, fp);
+        const finalPath = await this.downloadHls(it, controller, fp, pp, headers);
+        await this.complete(it, finalPath);
         return;
       }
 
@@ -283,8 +325,8 @@ class DownloadManager {
       const head = Buffer.from(first.value.slice(0, 64)).toString('utf8').trim();
       if (head.startsWith('#EXTM3U')) {
         try { await reader.cancel(); } catch {}
-        await this.downloadHls(it, controller, fp, pp, headers);
-        await this.complete(it, fp);
+        const finalPath = await this.downloadHls(it, controller, fp, pp, headers);
+        await this.complete(it, finalPath);
         return;
       }
       if (contentType.includes('text/html') || /^<!doctype|^<html/i.test(head)) {
@@ -428,7 +470,45 @@ class DownloadManager {
       this.persist();
       this.emit();
     }
+    fp = await this.applyActualQuality(it, fp);
     this.finish(it, fp);
+  }
+
+  // Rename the file and its quality tag when the real quality is different from the requested label.
+  private renameForQuality(it: DownloadItem, fp: string, label: string): string {
+    if (!label || label === it.quality) return fp;
+    const oldLabel = it.quality;
+    it.quality = label;
+    const tag = `[${oldLabel}]`;
+    if (it.filename.includes(tag)) {
+      const nextName = it.filename.replace(tag, `[${label}]`);
+      const nextPath = path.join(it.destination, nextName);
+      try {
+        if (nextPath !== fp && fs.existsSync(fp)) {
+          if (fs.existsSync(nextPath)) fs.unlinkSync(nextPath);
+          fs.renameSync(fp, nextPath);
+          fp = nextPath;
+        }
+        it.filename = nextName;
+      } catch {}
+    }
+    this.persist();
+    this.emit();
+    return fp;
+  }
+
+  // Check the real resolution of the video and show the true quality.
+  private async applyActualQuality(it: DownloadItem, fp: string): Promise<string> {
+    const ffmpeg = resolveFfmpeg();
+    if (!ffmpeg) return fp;
+    try {
+      const height = await probeVideoHeight(ffmpeg, fp);
+      const label = height ? qualityLabelFromHeight(height) : null;
+      if (!label) return fp;
+      return this.renameForQuality(it, fp, label);
+    } catch {
+      return fp;
+    }
   }
 
   // Stream links expire. Ask the module for a fresh link before a retry.
@@ -493,7 +573,7 @@ class DownloadManager {
     fp: string,
     pp: string,
     headers: Record<string, string>,
-  ) {
+  ): Promise<string> {
     try { fs.mkdirSync(path.dirname(fp), { recursive: true }); } catch {}
     try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
     it.downloadedBytes = 0;
@@ -503,8 +583,9 @@ class DownloadManager {
     it.speed = 0;
     it.eta = 0;
     this.emit();
+    let selectedQuality: string | undefined;
     try {
-      await downloadHlsStream({
+      const result = await downloadHlsStream({
         url: it.url,
         headers,
         quality: it.quality,
@@ -513,7 +594,7 @@ class DownloadManager {
         outputPath: pp,
         onProgress: (p) => {
           it.downloadedBytes = p.downloadedBytes;
-          if (p.totalBytes > 0) it.totalBytes = p.totalBytes;
+          if (p.totalBytes > 0) it.totalBytes = Math.max(p.totalBytes, p.downloadedBytes);
           if (p.speedMBps > 0) it.speed = p.speedMBps;
           it.eta = p.eta;
           it.segmentsDone = p.segmentsDone || 0;
@@ -521,6 +602,7 @@ class DownloadManager {
           this.emit();
         },
       });
+      selectedQuality = result.quality;
     } catch (e: any) {
       try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
       throw e;
@@ -532,6 +614,8 @@ class DownloadManager {
     } catch (e: any) {
       throw new Error(`Could not save the video file: ${e?.message || e}`);
     }
+    if (selectedQuality) fp = this.renameForQuality(it, fp, selectedQuality);
+    return fp;
   }
 
   openFile(id: string) {

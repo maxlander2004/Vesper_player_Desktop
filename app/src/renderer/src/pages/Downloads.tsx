@@ -51,19 +51,19 @@ export default function Downloads() {
           const total = d.totalBytes || 0;
           const segTotal = d.segmentsTotal || 0;
           const segDone = d.segmentsDone || 0;
-          const pct = d.status === 'completed'
-            ? 100
-            : total > 0
-              ? Math.min(100, Math.max(0, Math.round((d.downloadedBytes / total) * 100)))
-              : segTotal > 0
-                ? Math.min(100, Math.max(0, Math.round((segDone / segTotal) * 100)))
-                : 0;
+          const rawPct = total > 0
+            ? Math.round((d.downloadedBytes / total) * 100)
+            : segTotal > 0
+              ? Math.round((segDone / segTotal) * 100)
+              : 0;
+          // The total for HLS is only an estimate. Do not show 100% until the file is complete.
+          const pct = d.status === 'completed' ? 100 : Math.min(99, Math.max(0, rawPct));
           const indeterminate = d.status === 'downloading' && pct === 0 && total === 0 && segTotal === 0;
           const sizeText = total > 0
-            ? `${fmtBytes(d.downloadedBytes)} / ${fmtBytes(total)}`
+            ? `about ${fmtBytes(total)} total • ${fmtBytes(d.downloadedBytes)} downloaded`
             : `${fmtBytes(d.downloadedBytes)} downloaded`;
           const showSpeed = d.status === 'downloading' || d.status === 'paused' || d.status === 'queued';
-          const pctText = d.status === 'queued' ? 'waiting' : indeterminate ? 'working…' : `${pct}%`;
+          const pctText = d.status === 'queued' ? 'waiting' : indeterminate ? 'working…' : d.status === 'completed' ? '100%' : `${pct}%`;
           return (
             <div key={d.id} className="list-card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 10 }}>

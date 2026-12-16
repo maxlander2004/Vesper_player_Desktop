@@ -12,6 +12,7 @@ export interface HlsProgress {
   eta: number;
   segmentsDone?: number;
   segmentsTotal?: number;
+  quality?: string;
 }
 
 export interface StreamSizeProbe {
@@ -186,6 +187,16 @@ function parseMediaPlaylist(text: string, baseUrl: string): MediaPlaylist {
   return { segments, initUrl, totalDuration };
 }
 
+function heightForBitrate(bandwidth: number): number {
+  if (!bandwidth || bandwidth <= 0) return 0;
+  const table: Array<[number, number]> = [
+    [360, 800000], [480, 1400000], [720, 2800000], [1080, 5000000], [1440, 9000000], [2160, 16000000],
+  ];
+  return table.reduce((best, row) =>
+    Math.abs(row[1] - bandwidth) < Math.abs(best[1] - bandwidth) ? row : best,
+  )[0];
+}
+
 function pickVariant(variants: Variant[], quality?: string): Variant | null {
   if (variants.length === 0) return null;
   const targetMatch = String(quality || '').match(/(\d{3,4})p/i);
@@ -197,8 +208,23 @@ function pickVariant(variants: Variant[], quality?: string): Variant | null {
         Math.abs(v.height - target) < Math.abs(best.height - target) ? v : best,
       );
     }
+    // The master playlist has no RESOLUTION. Use BANDWIDTH to match the requested quality
+    // instead of picking the highest variant every time.
+    const withBandwidth = variants.filter((v) => v.bandwidth > 0);
+    if (withBandwidth.length > 0) {
+      const targetBitrate = bitrateForQuality(quality, target);
+      return withBandwidth.reduce((best, v) =>
+        Math.abs(v.bandwidth - targetBitrate) < Math.abs(best.bandwidth - targetBitrate) ? v : best,
+      );
+    }
   }
   return variants.reduce((best, v) => (v.bandwidth > best.bandwidth ? v : best));
+}
+
+function variantQualityLabel(variant: Variant | null): string | undefined {
+  if (!variant) return undefined;
+  const height = variant.height > 0 ? variant.height : heightForBitrate(variant.bandwidth);
+  return height > 0 ? `${height}p` : undefined;
 }
 
 async function fetchWithTimeout(url: string, headers: Record<string, string>, signal: AbortSignal, timeoutMs = 30000): Promise<Response> {
@@ -405,6 +431,7 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
   let videoBitrate = 0;
   let chosenHeight = 0;
   let audioPlaylistUrl: string | null = null;
+  let selectedQuality: string | undefined;
 
   if (playlistText.includes('#EXT-X-STREAM-INF')) {
     const { variants, audio } = parseMaster(playlistText, url);
@@ -413,6 +440,7 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
     playlistUrl = chosen.url;
     videoBitrate = chosen.bandwidth;
     chosenHeight = chosen.height;
+    selectedQuality = variantQualityLabel(chosen);
     if (chosen.audioGroup) {
       const inGroup = audio.filter((a) => a.group === chosen.audioGroup);
       const picked = inGroup.find((a) => a.isDefault) || inGroup[0];
@@ -461,7 +489,7 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
       if (dynamic > 0) estimate = dynamic;
     }
     const eta = estimate > 0 && speed > 0 ? Math.max(0, (estimate - downloaded) / (speed * 1024 * 1024)) : 0;
-    onProgress?.({ downloadedBytes: downloaded, totalBytes: estimate, speedMBps: speed, eta, segmentsDone, segmentsTotal });
+    onProgress?.({ downloadedBytes: downloaded, totalBytes: estimate, speedMBps: speed, eta, segmentsDone, segmentsTotal, quality: selectedQuality });
   };
   const onBytes = (n: number) => {
     downloaded += n;
@@ -493,7 +521,7 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
       // Both temp inputs are fMP4, so no ADTS-to-ASC bitstream filter is needed.
       await remuxLocal(ffmpegPath, videoPath, audioPath, true, outputPath, signal);
     }
-    return { downloadedBytes: downloaded, totalBytes: estimate, speedMBps: 0, eta: 0, segmentsDone: segmentsTotal, segmentsTotal };
+    return { downloadedBytes: downloaded, totalBytes: estimate, speedMBps: 0, eta: 0, segmentsDone: segmentsTotal, segmentsTotal, quality: selectedQuality };
   } finally {
     for (const p of [videoPath, audioPath].filter(Boolean) as string[]) {
       try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}

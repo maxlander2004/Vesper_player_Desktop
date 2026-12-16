@@ -4,6 +4,7 @@ import { extractEpisodes, extractStream, getActiveVideoModules } from '../lib/ap
 import { pickQuality } from '../lib/quality';
 import { mediaKindFrom } from '../lib/media';
 import { extractSubtitles } from '../../../shared/subtitles';
+import { findBlockingDownload } from '../../../shared/downloads';
 import {
   buildEpisodeFilename,
   buildMovieFilename,
@@ -25,6 +26,15 @@ interface SeasonScope {
   allEps: any[];
 }
 
+function downloadBlockLabel(item: any): string {
+  if (!item) return '';
+  if (item.status === 'completed') return 'Downloaded';
+  if (item.status === 'downloading') return 'Downloading…';
+  if (item.status === 'queued') return 'Queued';
+  if (item.status === 'paused') return 'Paused';
+  return 'In Downloads';
+}
+
 export default function Detail() {
   const { type, id } = useParams();
   const navigate = useNavigate();
@@ -44,6 +54,8 @@ export default function Detail() {
   const [notice, setNotice] = useState('');
   const watchlist = useStore((s) => s.watchlist) || [];
   const setWatchlist = (l: any) => useStore.getState().setWatchlist(l);
+  // Subscribe to the download queue so episode buttons show live status.
+  useStore((s) => s.downloads);
   const routeIsMovie = type === 'movie';
   // Some modules mark a movie only with type: 'movie'. Trust the details payload when it says movie or series.
   const detailsKind = mediaKindFrom(details);
@@ -147,6 +159,19 @@ export default function Detail() {
     navigate('/player');
   };
 
+  const episodeTarget = (ep: any) => {
+    const epNum = Number(ep?.number);
+    return {
+      mediaId: decoded,
+      mediaType: 'series',
+      season: seasonNumberFrom(ep, details?.season || 1),
+      episode: Number.isFinite(epNum) && epNum > 0 ? epNum : undefined,
+      episodeHref: ep?.href,
+    };
+  };
+  const episodeBlock = (ep: any) => findBlockingDownload(useStore.getState().downloads || [], episodeTarget(ep));
+  const movieBlock = findBlockingDownload(useStore.getState().downloads || [], { mediaId: decoded, mediaType: 'movie', episodeHref: decoded });
+
   const openDownload = async (target: PendingDownload) => {
     if (!sourceModule) return;
     setPreparing(true);
@@ -167,7 +192,18 @@ export default function Detail() {
   const openMovieDownload = () => openDownload({ kind: 'movie', stream: null });
   const openEpisodesDownload = (eps: any[]) => {
     if (eps.length === 0) return;
-    void openDownload({ kind: 'episodes', episodes: eps, stream: null });
+    const fresh = eps.filter((ep) => !episodeBlock(ep));
+    const skipped = eps.length - fresh.length;
+    if (fresh.length === 0) {
+      setNotice('These episodes are already downloaded or downloading. Check Downloads to manage them.');
+      setTimeout(() => setNotice(''), 4000);
+      return;
+    }
+    if (skipped > 0) {
+      setNotice(`Skipped ${skipped} episode${skipped === 1 ? '' : 's'} that are already downloaded or downloading.`);
+      setTimeout(() => setNotice(''), 4000);
+    }
+    void openDownload({ kind: 'episodes', episodes: fresh, stream: null });
   };
 
   const askSeasonScope = () => {
@@ -186,8 +222,18 @@ export default function Detail() {
     try { await window.api.storage.setSettings(next); } catch {}
   };
 
-  const confirmDownload = async ({ quality: chosenQuality, dir }: { quality: string; dir: string }) => {
+  // Close the dialog at once, then queue the episodes in the background.
+  const confirmDownload = ({ quality: chosenQuality, dir }: { quality: string; dir: string }) => {
     if (!sourceModule || !pending) return;
+    const target = pending;
+    setPending(null);
+    setSelectedEps(new Set());
+    setNotice('Adding downloads in the background…');
+    void queueDownloads(target, chosenQuality, dir);
+  };
+
+  const queueDownloads = async (target: PendingDownload, chosenQuality: string, dir: string) => {
+    if (!sourceModule) return;
     await saveDownloadDir(dir);
     const fallback = 'closest';
     const resolveDownloadUrl = (stream: any) => {
@@ -211,46 +257,55 @@ export default function Detail() {
     };
     const showTitle = details?.title || details?.name || (isMovie ? 'Movie' : 'Series');
     let queued = 0;
+    let skipped = 0;
 
-    if (pending.kind === 'movie') {
-      const stream = pending.stream;
-      const resolved = resolveDownloadUrl(stream);
-      const qLabel = resolved.qLabel;
-      const url = resolved.url;
-      const headers = resolved.headers;
-      if (!url) { alert('No download link found for this movie.'); console.error('stream', stream); return; }
-      await window.api.downloads.add({
-        title: showTitle,
-        episodeInfo: details?.year ? `Movie · ${details.year}` : 'Movie',
-        sourceModule,
-        quality: qLabel,
-        url,
-        headers,
-        destination: dir,
-        filename: buildMovieFilename(showTitle, qLabel),
-        mediaId: decoded,
-        mediaType: 'movie',
-        episodeHref: decoded,
-        lang,
-        subtitles: extractSubtitles(stream),
-      });
-      queued = 1;
+    if (target.kind === 'movie') {
+      const stream = target.stream;
+      if (findBlockingDownload(useStore.getState().downloads || [], { mediaId: decoded, mediaType: 'movie', episodeHref: decoded })) {
+        skipped += 1;
+      } else {
+        const resolved = resolveDownloadUrl(stream);
+        const qLabel = resolved.qLabel;
+        const url = resolved.url;
+        const headers = resolved.headers;
+        if (!url) { alert('No download link found for this movie.'); console.error('stream', stream); return; }
+        const added = await window.api.downloads.add({
+          title: showTitle,
+          episodeInfo: details?.year ? `Movie · ${details.year}` : 'Movie',
+          sourceModule,
+          quality: qLabel,
+          url,
+          headers,
+          destination: dir,
+          filename: buildMovieFilename(showTitle, qLabel),
+          mediaId: decoded,
+          mediaType: 'movie',
+          episodeHref: decoded,
+          lang,
+          subtitles: extractSubtitles(stream),
+        });
+        if (added?.duplicate) skipped += 1; else queued += 1;
+      }
     } else {
-      const eps = pending.episodes;
+      const eps = target.episodes;
       for (const ep of eps) {
         try {
-          const stream = ep.href === pending.episodes[0].href && pending.stream
-            ? pending.stream
+          if (findBlockingDownload(useStore.getState().downloads || [], episodeTarget(ep))) {
+            skipped += 1;
+            continue;
+          }
+          const stream = ep.href === target.episodes[0].href && target.stream
+            ? target.stream
             : await extractStream(sourceModule, ep.href, lang);
           const resolved = resolveDownloadUrl(stream);
           const qLabel = resolved.qLabel;
           const url = resolved.url;
           const headers = resolved.headers;
-          if (!url) continue;
+          if (!url) { skipped += 1; continue; }
           const season = seasonNumberFrom(ep, details?.season || 1);
           const epTitle = episodeTitleFrom(ep);
           const code = episodeCode(season, ep.number);
-          await window.api.downloads.add({
+          const added = await window.api.downloads.add({
             title: showTitle,
             episodeInfo: `${code}${epTitle ? ` - ${epTitle}` : ''}`,
             sourceModule,
@@ -267,19 +322,26 @@ export default function Detail() {
             lang,
             subtitles: extractSubtitles(stream),
           });
-          queued += 1;
+          if (added?.duplicate) skipped += 1;
+          else {
+            queued += 1;
+            setNotice(`Adding downloads in the background… ${queued} added${skipped > 0 ? `, ${skipped} skipped` : ''}`);
+          }
         } catch (e) {
           console.error('queue episode download failed', e);
+          skipped += 1;
         }
       }
     }
 
-    setPending(null);
-    setSelectedEps(new Set());
     if (queued > 0) {
-      setNotice(`Added ${queued} download${queued === 1 ? '' : 's'} to Downloads.`);
-      setTimeout(() => setNotice(''), 4000);
+      setNotice(`Added ${queued} download${queued === 1 ? '' : 's'} to Downloads.${skipped > 0 ? ` Skipped ${skipped} already downloaded or downloading.` : ''}`);
+      setTimeout(() => setNotice(''), 5000);
+    } else if (skipped > 0) {
+      setNotice('These downloads are already downloaded or downloading. Check Downloads to manage them.');
+      setTimeout(() => setNotice(''), 5000);
     } else {
+      setNotice('');
       alert('Could not queue the download. Check the stream and try again.');
     }
   };
@@ -315,6 +377,12 @@ export default function Detail() {
   ].filter(Boolean).join('  ·  ');
 
   const qualityOptions = ['Auto', '2160p', '1440p', '1080p', '720p', '480p', '360p', '320p'];
+  const allEpisodesBlocked = !isMovie && episodes.length > 0 && episodes.every((ep) => !!episodeBlock(ep));
+  const allEpisodesCompleted = allEpisodesBlocked && episodes.every((ep) => episodeBlock(ep)?.status === 'completed');
+  const mainDownloadBlocked = isMovie ? !!movieBlock : allEpisodesBlocked;
+  const mainDownloadLabel = preparing ? 'Preparing…' : isMovie
+    ? (movieBlock ? downloadBlockLabel(movieBlock) : '⬇ Download')
+    : allEpisodesBlocked ? (allEpisodesCompleted ? 'Downloaded' : 'Downloading…') : '⬇ Download';
 
   return (
     <div className="detail-page">
@@ -336,14 +404,15 @@ export default function Detail() {
           <button className="btn primary" onClick={isMovie ? playMovie : () => visibleEps[0] && playEpisode(visibleEps[0].ep)}>▶ Watch</button>
           <button
             className="btn"
-            disabled={preparing}
+            disabled={preparing || mainDownloadBlocked}
+            title={mainDownloadBlocked ? 'This is already downloaded or downloading. Remove it from Downloads to download it again.' : undefined}
             onClick={isMovie ? openMovieDownload : () => {
               if (episodes.length === 0) return;
               if (seasonGroups.length > 1) askSeasonScope();
               else openEpisodesDownload(episodes);
             }}
           >
-            {preparing ? 'Preparing…' : '⬇ Download'}
+            {mainDownloadLabel}
           </button>
           <button className="btn" onClick={toggleWatchlist}>{inWatchlist ? '★ In Watchlist' : '＋ Watchlist'}</button>
           <button className="btn similar" onClick={() => findSimilar()} title={genreList.length ? `Search ${genreList.slice(0, 2).join(' ')}` : `Search titles like ${title}`}>🔍 Find Similar</button>
@@ -418,7 +487,19 @@ export default function Detail() {
                     {ep.duration && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{ep.duration}s</div>}
                   </div>
                   <button className="btn small primary" onClick={() => playEpisode(ep)}>Play</button>
-                  <button className="btn small ghost" disabled={preparing} onClick={() => openEpisodesDownload([ep])}>Download</button>
+                  {(() => {
+                    const block = episodeBlock(ep);
+                    return (
+                      <button
+                        className="btn small ghost"
+                        disabled={preparing || !!block}
+                        title={block ? (block.status === 'completed' ? 'Already downloaded. Remove it from Downloads to download it again.' : 'This episode is already in Downloads.') : undefined}
+                        onClick={() => openEpisodesDownload([ep])}
+                      >
+                        {block ? downloadBlockLabel(block) : 'Download'}
+                      </button>
+                    );
+                  })()}
                 </div>
               ))}
             </div>
