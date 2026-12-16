@@ -1,12 +1,24 @@
 import { shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
+import ffmpegStatic from 'ffmpeg-static';
+import { downloadHlsStream } from './hlsDownload';
 import { storage } from './storage';
 import type { DownloadItem } from '../../shared/types';
 import { retryDelay } from '../../shared/retry';
 
 const MAX_ATTEMPTS = 12;
 const STALL_TIMEOUT_MS = 30000;
+
+function resolveFfmpeg(): string | null {
+  const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
+  const candidates = [
+    path.join(process.resourcesPath || '', 'ffmpeg', exe),
+    ffmpegStatic || '',
+  ];
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
 
 function genId() { return 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8); }
 
@@ -204,8 +216,14 @@ class DownloadManager {
 
     try {
       const headers: Record<string, string> = { ...(it.headers || {}) };
-      if (it.downloadedBytes > 0) {
+      const urlLooksHls = /\.m3u8($|\?)/i.test(it.url);
+      if (it.downloadedBytes > 0 && !urlLooksHls) {
         headers['Range'] = `bytes=${it.downloadedBytes}-`;
+      }
+      if (urlLooksHls) {
+        await this.downloadHls(it, controller, fp, pp, headers);
+        this.finish(it, fp);
+        return;
       }
       // Abort the request if the connection stalls with no new data.
       let stallTimer: NodeJS.Timeout | null = null;
@@ -218,30 +236,64 @@ class DownloadManager {
       armStallTimer();
       const res = await fetch(it.url, { headers, signal: controller.signal });
       clearStallTimer();
+      if (res.status === 416) {
+        // The partial file does not match the remote file. Restart from zero.
+        it.downloadedBytes = 0;
+        try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
+        throw new Error('Restarting download');
+      }
       if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
       // If server ignored Range and returned full content, restart file from scratch.
       if (it.downloadedBytes > 0 && res.status === 200) {
         it.downloadedBytes = 0;
         try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
       }
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
       const total = res.headers.get('content-length');
       if (total) {
         const t = parseInt(total, 10);
         it.totalBytes = it.downloadedBytes > 0 ? it.downloadedBytes + t : t;
       }
-      // if no content-length and no total, leave
+      // HLS video (.m3u8) must be downloaded as segments and joined into one video file.
+      if (urlLooksHls || contentType.includes('mpegurl')) {
+        try { await res.body?.cancel(); } catch {}
+        await this.downloadHls(it, controller, fp, pp, headers);
+        this.finish(it, fp);
+        return;
+      }
 
-      const writer = fs.createWriteStream(pp, { flags: it.downloadedBytes > 0 ? 'a' : 'w' });
       const reader = res.body?.getReader();
       if (!reader) throw new Error('No response body');
+      armStallTimer();
+      const first = await reader.read();
+      clearStallTimer();
+      if (first.done || !first.value?.length) throw new Error('The server returned an empty file.');
+      const head = Buffer.from(first.value.slice(0, 64)).toString('utf8').trim();
+      if (head.startsWith('#EXTM3U')) {
+        try { await reader.cancel(); } catch {}
+        await this.downloadHls(it, controller, fp, pp, headers);
+        this.finish(it, fp);
+        return;
+      }
+      if (contentType.includes('text/html') || /^<!doctype|^<html/i.test(head)) {
+        throw new Error('The server returned a web page, not a video. The stream link may be expired.');
+      }
 
+      const writer = fs.createWriteStream(pp, { flags: it.downloadedBytes > 0 ? 'a' : 'w' });
       const downloadStart = Date.now();
       let lastEmit = 0;
+      let chunk: Uint8Array | null = first.value;
       while (true) {
-        armStallTimer();
-        const { done, value } = await reader.read();
-        clearStallTimer();
-        if (done) break;
+        let value: Uint8Array | null = chunk;
+        chunk = null;
+        if (!value) {
+          armStallTimer();
+          const next = await reader.read();
+          clearStallTimer();
+          if (next.done) break;
+          value = next.value;
+        }
+        if (!value) continue;
         if (controller.signal.aborted) throw new Error('Aborted');
         if (!writer.write(Buffer.from(value))) {
           await new Promise<void>((resolve) => writer.once('drain', () => resolve()));
@@ -290,13 +342,7 @@ class DownloadManager {
           fs.renameSync(pp, fp);
         }
       } catch {}
-
-      it.status = 'completed';
-      it.speed = 0;
-      it.eta = 0;
-      it.error = undefined;
-      this.persist();
-      this.emit();
+      this.finish(it, fp);
     } catch (e: any) {
       const paused = (it.status as string) === 'paused';
       const cancelled = (it.status as string) === 'cancelled';
@@ -324,6 +370,63 @@ class DownloadManager {
       this.active.delete(id);
       this.controllers.delete(id);
       this.schedule();
+    }
+  }
+
+  private finish(it: DownloadItem, fp: string) {
+    try {
+      const size = fs.statSync(fp).size;
+      it.downloadedBytes = size;
+      it.totalBytes = size;
+    } catch {}
+    it.status = 'completed';
+    it.speed = 0;
+    it.eta = 0;
+    it.error = undefined;
+    this.persist();
+    this.emit();
+  }
+
+  // Download an HLS stream as one MP4 file. Segments are fetched in Node, then joined by ffmpeg.
+  private async downloadHls(
+    it: DownloadItem,
+    controller: AbortController,
+    fp: string,
+    pp: string,
+    headers: Record<string, string>,
+  ) {
+    try { fs.mkdirSync(path.dirname(fp), { recursive: true }); } catch {}
+    try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
+    it.downloadedBytes = 0;
+    it.speed = 0;
+    it.eta = 0;
+    this.emit();
+    try {
+      await downloadHlsStream({
+        url: it.url,
+        headers,
+        quality: it.quality,
+        signal: controller.signal,
+        ffmpegPath: resolveFfmpeg(),
+        outputPath: pp,
+        onProgress: (p) => {
+          it.downloadedBytes = p.downloadedBytes;
+          if (p.totalBytes > 0) it.totalBytes = p.totalBytes;
+          if (p.speedMBps > 0) it.speed = p.speedMBps;
+          it.eta = p.eta;
+          this.emit();
+        },
+      });
+    } catch (e: any) {
+      try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
+      throw e;
+    }
+    try {
+      if (!fs.existsSync(pp)) throw new Error('The video file was not created.');
+      if (fs.existsSync(fp)) fs.unlinkSync(fp);
+      fs.renameSync(pp, fp);
+    } catch (e: any) {
+      throw new Error(`Could not save the video file: ${e?.message || e}`);
     }
   }
 

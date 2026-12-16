@@ -1,6 +1,6 @@
 {
   "name": "vesper-player-desktop",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": "Desktop Movie & Series Streaming and Download Application powered by Synthetiq-Modules",
   "main": "out/main/index.js",
   "build": {
@@ -17,6 +17,14 @@
       {
         "from": "resources/icon.png",
         "to": "icon.png"
+      },
+      {
+        "from": "node_modules/ffmpeg-static",
+        "to": "ffmpeg",
+        "filter": [
+          "ffmpeg",
+          "ffmpeg.exe"
+        ]
       }
     ],
     "win": {
@@ -59,7 +67,9 @@
     "electron-store": "^10.0.0",
     "electron-updater": "^6.8.11",
     "extract-zip": "^2.0.1",
+    "ffmpeg-static": "^5.3.0",
     "hls.js": "^1.5.15",
+    "mux.js": "^6.3.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
@@ -79,7 +89,8 @@
   },
   "allowScripts": {
     "electron@33.4.11": true,
-    "esbuild@0.21.5": true
+    "esbuild@0.21.5": true,
+    "ffmpeg-static@5.3.0": true
   },
   "repository": {
     "type": "git",

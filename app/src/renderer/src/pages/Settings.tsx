@@ -50,6 +50,20 @@ export default function Settings() {
     void persist(next);
   };
 
+  const updateLabel = (s: any) => {
+    if (!s) return 'Not checked yet';
+    switch (s.status) {
+      case 'checking': return 'Checking GitHub for updates…';
+      case 'available': return `Version ${s.availableVersion || ''} is available. Click Download update.`;
+      case 'not-available': return 'You have the latest version.';
+      case 'downloading': return `Downloading update…${s.progress != null ? ` ${Math.round(s.progress)}%` : ''}`;
+      case 'downloaded': return 'Update is ready. Click Restart and install.';
+      case 'error': return `Update check failed: ${s.error || 'Unknown error'}`;
+      case 'dev': return 'Update check works in the installed app only. This is a development build.';
+      default: return 'Not checked yet';
+    }
+  };
+
   const browseDir = async () => {
     const d = await window.api.dialog.selectDir();
     if (d) update({ downloadDir: d });
@@ -219,11 +233,14 @@ export default function Settings() {
           <button className="btn" onClick={() => window.api.updates.check()}>Check for updates</button>
         </div>
         <div className="settings-row">
-          <span>Status: {updateStatus?.status || 'idle'}{updateStatus?.availableVersion ? ` (${updateStatus.availableVersion})` : ''}{updateStatus?.progress != null && updateStatus.status === 'downloading' ? ` ${Math.round(updateStatus.progress)}%` : ''}</span>
-          {updateStatus?.status === 'available' && <button className="btn primary" onClick={() => window.api.updates.download()}>Download update</button>}
-          {updateStatus?.status === 'downloaded' && <button className="btn primary" onClick={() => window.api.updates.install()}>Restart and install</button>}
+          <span>Status: {updateLabel(updateStatus)}</span>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button className="btn" disabled={updateStatus?.status === 'checking'} onClick={() => window.api.updates.check()}>Check for updates</button>
+            {updateStatus?.status === 'available' && <button className="btn primary" onClick={() => window.api.updates.download()}>Download update</button>}
+            {updateStatus?.status === 'downloaded' && <button className="btn primary" onClick={() => window.api.updates.install()}>Restart and install</button>}
+          </div>
         </div>
-        {updateStatus?.error && <p className="settings-help" style={{ color: 'var(--danger, #ff6b6b)' }}>{updateStatus.error}</p>}
+        {updateStatus?.error && updateStatus?.status !== 'error' && <p className="settings-help" style={{ color: 'var(--danger, #ff6b6b)' }}>{updateStatus.error}</p>}
       </div>
 
       <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
