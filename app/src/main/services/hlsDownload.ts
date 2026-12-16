@@ -10,6 +10,39 @@ export interface HlsProgress {
   totalBytes: number;
   speedMBps: number;
   eta: number;
+  segmentsDone?: number;
+  segmentsTotal?: number;
+}
+
+export interface StreamSizeProbe {
+  bytes: number;
+  duration: number;
+}
+
+const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/137.0.0.0 Safari/537.36';
+
+function cleanStreamHeaders(headers: Record<string, string> = {}): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === 'range' || v == null || String(v).length === 0) continue;
+    out[k] = String(v);
+  }
+  if (!Object.keys(out).some((k) => k.toLowerCase() === 'user-agent')) out['User-Agent'] = DEFAULT_UA;
+  if (!Object.keys(out).some((k) => k.toLowerCase() === 'accept')) out.Accept = '*/*';
+  return out;
+}
+
+// Rough bitrate for a quality height. Used only when the playlist does not declare BANDWIDTH.
+function bitrateForQuality(quality?: string, height?: number): number {
+  const match = String(quality || '').match(/(\d{3,4})p/i);
+  const h = height || (match ? parseInt(match[1], 10) : 0);
+  const table: Array<[number, number]> = [
+    [360, 800000], [480, 1400000], [720, 2800000], [1080, 5000000], [1440, 9000000], [2160, 16000000],
+  ];
+  if (h > 0) {
+    return table.reduce((best, row) => (Math.abs(row[0] - h) < Math.abs(best[0] - h) ? row : best), table[0])[1];
+  }
+  return 2000000;
 }
 
 export interface HlsDownloadOptions {
@@ -188,10 +221,25 @@ async function fetchWithTimeout(url: string, headers: Record<string, string>, si
   }
 }
 
-async function fetchText(url: string, headers: Record<string, string>, signal: AbortSignal): Promise<string> {
-  const res = await fetchWithTimeout(url, headers, signal);
-  if (!res.ok) throw new Error(`HTTP ${res.status} for playlist`);
-  return res.text();
+async function fetchText(url: string, headers: Record<string, string>, signal: AbortSignal, attempts = 3): Promise<string> {
+  let lastError: any;
+  for (let i = 1; i <= attempts; i++) {
+    try {
+      const res = await fetchWithTimeout(url, headers, signal);
+      if (res.ok) return await res.text();
+      const err = new Error(`HTTP ${res.status} for playlist`);
+      try { await res.body?.cancel(); } catch {}
+      // A 4xx answer will not get better by itself. Fail now so the link can be refreshed.
+      if (res.status >= 400 && res.status < 500) throw Object.assign(err, { permanent: true });
+      throw err;
+    } catch (e: any) {
+      lastError = e;
+      if (signal.aborted) throw new Error('Aborted');
+      if (e?.permanent || i === attempts) break;
+      if (i < attempts) await new Promise((r) => setTimeout(r, 500 * i));
+    }
+  }
+  throw lastError || new Error('Playlist download failed');
 }
 
 async function fetchBufferWithRetry(url: string, headers: Record<string, string>, signal: AbortSignal, attempts = 3): Promise<Buffer> {
@@ -234,6 +282,7 @@ async function downloadPlaylist(
   signal: AbortSignal,
   destPath: string,
   onBytes: (n: number) => void,
+  onSegment?: (duration: number) => void,
 ): Promise<number> {
   try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch {}
   const stream = fs.createWriteStream(destPath, { flags: 'w' });
@@ -294,6 +343,7 @@ async function downloadPlaylist(
         written += buf.length;
       }
       onBytes(buf.length);
+      onSegment?.(seg.duration || 0);
     }
     stream.end();
     await new Promise<void>((resolve, reject) => {
@@ -347,16 +397,13 @@ async function remuxLocal(ffmpeg: string, videoPath: string, audioPath: string |
  */
 export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsProgress> {
   const { url, headers = {}, quality, signal, ffmpegPath, outputPath, onProgress } = opts;
-  const cleanHeaders: Record<string, string> = {};
-  for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === 'range' || v == null || String(v).length === 0) continue;
-    cleanHeaders[k] = String(v);
-  }
+  const cleanHeaders = cleanStreamHeaders(headers);
 
   let playlistUrl = url;
   let playlistText = await fetchText(url, cleanHeaders, signal);
   if (!playlistText.includes('#EXTM3U')) throw new Error('The stream link did not return an HLS playlist.');
   let videoBitrate = 0;
+  let chosenHeight = 0;
   let audioPlaylistUrl: string | null = null;
 
   if (playlistText.includes('#EXT-X-STREAM-INF')) {
@@ -365,6 +412,7 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
     if (!chosen) throw new Error('The HLS playlist has no playable video stream.');
     playlistUrl = chosen.url;
     videoBitrate = chosen.bandwidth;
+    chosenHeight = chosen.height;
     if (chosen.audioGroup) {
       const inGroup = audio.filter((a) => a.group === chosen.audioGroup);
       const picked = inGroup.find((a) => a.isDefault) || inGroup[0];
@@ -377,10 +425,15 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
   if (videoPlaylist.segments.length === 0) throw new Error('The HLS playlist has no video segments.');
   const audioPlaylist = audioPlaylistUrl ? parseMediaPlaylist(await fetchText(audioPlaylistUrl, cleanHeaders, signal), audioPlaylistUrl) : null;
 
-  const estimate = Math.round(
-    (videoBitrate > 0 ? (videoBitrate / 8) * videoPlaylist.totalDuration : 0) +
+  const totalDuration = videoPlaylist.totalDuration + (audioPlaylist?.totalDuration || 0);
+  const bitrate = videoBitrate > 0 ? videoBitrate : bitrateForQuality(quality, chosenHeight);
+  let estimate = Math.round(
+    (bitrate > 0 && videoPlaylist.totalDuration > 0 ? (bitrate / 8) * videoPlaylist.totalDuration : 0) +
     (audioPlaylist ? (128000 / 8) * audioPlaylist.totalDuration : 0),
   );
+  const segmentsTotal = videoPlaylist.segments.length + (audioPlaylist?.segments.length || 0);
+  let segmentsDone = 0;
+  let processedDuration = 0;
 
   const baseTmp = outputPath + '.hls';
   // Both native fMP4 playlists and converted TS playlists produce an fMP4 temp file.
@@ -402,20 +455,31 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
       lastBytes = downloaded;
       lastTime = now;
     }
+    // Once some segments are done, use their real byte rate to make the total size estimate accurate.
+    if (processedDuration > 0.2 && totalDuration > 0 && downloaded > 0) {
+      const dynamic = Math.round(downloaded * (totalDuration / processedDuration));
+      if (dynamic > 0) estimate = dynamic;
+    }
     const eta = estimate > 0 && speed > 0 ? Math.max(0, (estimate - downloaded) / (speed * 1024 * 1024)) : 0;
-    onProgress?.({ downloadedBytes: downloaded, totalBytes: estimate, speedMBps: speed, eta });
+    onProgress?.({ downloadedBytes: downloaded, totalBytes: estimate, speedMBps: speed, eta, segmentsDone, segmentsTotal });
   };
   const onBytes = (n: number) => {
     downloaded += n;
     report(false);
   };
+  const onSegment = (duration: number) => {
+    segmentsDone += 1;
+    processedDuration += duration;
+    report(false);
+  };
 
   report(true);
   try {
-    await downloadPlaylist(videoPlaylist, cleanHeaders, signal, videoPath, onBytes);
+    await downloadPlaylist(videoPlaylist, cleanHeaders, signal, videoPath, onBytes, onSegment);
     if (audioPlaylist && audioPath) {
-      await downloadPlaylist(audioPlaylist, cleanHeaders, signal, audioPath, onBytes);
+      await downloadPlaylist(audioPlaylist, cleanHeaders, signal, audioPath, onBytes, onSegment);
     }
+    segmentsDone = segmentsTotal;
     report(true);
 
     if (!ffmpegPath) {
@@ -429,10 +493,106 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
       // Both temp inputs are fMP4, so no ADTS-to-ASC bitstream filter is needed.
       await remuxLocal(ffmpegPath, videoPath, audioPath, true, outputPath, signal);
     }
-    return { downloadedBytes: downloaded, totalBytes: estimate, speedMBps: 0, eta: 0 };
+    return { downloadedBytes: downloaded, totalBytes: estimate, speedMBps: 0, eta: 0, segmentsDone: segmentsTotal, segmentsTotal };
   } finally {
     for (const p of [videoPath, audioPath].filter(Boolean) as string[]) {
       try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
     }
+  }
+}
+
+async function probeHlsSize(url: string, headers: Record<string, string>, quality: string | undefined, signal: AbortSignal): Promise<StreamSizeProbe> {
+  let playlistUrl = url;
+  let bandwidth = 0;
+  let height = 0;
+  let audioUrl: string | null = null;
+  let text = await fetchText(url, headers, signal, 1);
+  if (!text.includes('#EXTM3U')) return { bytes: 0, duration: 0 };
+  if (text.includes('#EXT-X-STREAM-INF')) {
+    const { variants, audio } = parseMaster(text, url);
+    const chosen = pickVariant(variants, quality);
+    if (!chosen) return { bytes: 0, duration: 0 };
+    playlistUrl = chosen.url;
+    bandwidth = chosen.bandwidth;
+    height = chosen.height;
+    if (chosen.audioGroup) {
+      const inGroup = audio.filter((a) => a.group === chosen.audioGroup);
+      const picked = inGroup.find((a) => a.isDefault) || inGroup[0];
+      if (picked) audioUrl = picked.uri;
+    }
+    text = await fetchText(playlistUrl, headers, signal, 1);
+  }
+  const media = parseMediaPlaylist(text, playlistUrl);
+  if (media.segments.length === 0 || media.totalDuration <= 0) return { bytes: 0, duration: 0 };
+  let audioDuration = 0;
+  if (audioUrl) {
+    try {
+      const audioText = await fetchText(audioUrl, headers, signal, 1);
+      audioDuration = parseMediaPlaylist(audioText, audioUrl).totalDuration;
+    } catch {}
+  }
+  // Measure the first segment to get a close size when the playlist has no BANDWIDTH.
+  let measuredBitrate = 0;
+  const firstSegment = media.segments[0];
+  if (firstSegment && firstSegment.duration > 0) {
+    try {
+      const segRes = await fetchWithTimeout(firstSegment.url, { ...headers, Range: 'bytes=0-0' }, signal, 10000);
+      let segBytes = 0;
+      const cr = segRes.headers.get('content-range') || '';
+      const crMatch = cr.match(/\/(\d+)/);
+      if (crMatch) segBytes = parseInt(crMatch[1], 10) || 0;
+      if (!segBytes) {
+        const len = segRes.headers.get('content-length');
+        if (len) segBytes = parseInt(len, 10) || 0;
+      }
+      try { await segRes.body?.cancel(); } catch {}
+      if (segRes.ok && segBytes > 0) measuredBitrate = (segBytes * 8) / firstSegment.duration;
+    } catch {}
+  }
+  const videoBitrate = bandwidth > 0 ? bandwidth : (measuredBitrate > 0 ? measuredBitrate : bitrateForQuality(quality, height));
+  const audioBitrate = audioDuration > 0 ? 128000 : 0;
+  const bytes = Math.round((videoBitrate / 8) * media.totalDuration + (audioBitrate / 8) * audioDuration);
+  return { bytes, duration: media.totalDuration + audioDuration };
+}
+
+/** Estimate the size of a stream in bytes without downloading the video. */
+export async function probeStreamSize(opts: {
+  url: string;
+  headers?: Record<string, string>;
+  quality?: string;
+  signal?: AbortSignal;
+}): Promise<StreamSizeProbe> {
+  const { url, quality } = opts;
+  if (!url) return { bytes: 0, duration: 0 };
+  const headers = cleanStreamHeaders(opts.headers || {});
+  const ctl = new AbortController();
+  const onAbort = () => ctl.abort();
+  if (opts.signal) {
+    if (opts.signal.aborted) return { bytes: 0, duration: 0 };
+    opts.signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const signal = ctl.signal;
+  const timer = setTimeout(() => ctl.abort(), 20000);
+  try {
+    if (/\.m3u8($|[?#])/i.test(url)) return await probeHlsSize(url, headers, quality, signal);
+    // Direct file: ask for only one byte to read the total size from Content-Range.
+    const res = await fetchWithTimeout(url, { ...headers, Range: 'bytes=0-0' }, signal, 20000);
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    const contentRange = res.headers.get('content-range') || '';
+    const rangeMatch = contentRange.match(/\/(\d+)/);
+    let bytes = rangeMatch ? parseInt(rangeMatch[1], 10) : 0;
+    if (!bytes) {
+      const len = res.headers.get('content-length');
+      if (len) bytes = parseInt(len, 10) || 0;
+    }
+    const mpegurl = contentType.includes('mpegurl');
+    try { await res.body?.cancel(); } catch {}
+    if (!mpegurl && bytes > 0 && !contentType.includes('text/html')) return { bytes, duration: 0 };
+    return await probeHlsSize(url, headers, quality, signal);
+  } catch {
+    return { bytes: 0, duration: 0 };
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener('abort', onAbort);
   }
 }

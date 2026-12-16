@@ -3,6 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { moduleManager } from './services/moduleManager';
 import { downloadManager } from './services/downloadManager';
+import { probeStreamSize } from './services/hlsDownload';
 import { storage } from './services/storage';
 import { setUpdateWindow, checkForUpdates, downloadUpdate, installUpdate, getUpdateStatus } from './services/updater';
 
@@ -130,3 +131,14 @@ ipcMain.handle('downloads:clearCompleted', () => { downloadManager.clearComplete
 ipcMain.handle('downloads:openFile', (_e, id) => { downloadManager.openFile(id); return true; });
 ipcMain.handle('downloads:showInFolder', (_e, id) => { downloadManager.showInFolder(id); return true; });
 ipcMain.handle('downloads:defaultDir', () => app.getPath('downloads'));
+ipcMain.handle('downloads:probeSizes', async (_e, items) => {
+  const list = Array.isArray(items) ? items : [];
+  return Promise.all(list.map(async (item: any) => {
+    const probe = await probeStreamSize({
+      url: String(item?.url || ''),
+      headers: item?.headers,
+      quality: item?.quality || item?.label,
+    });
+    return { label: item?.label, bytes: probe.bytes, duration: probe.duration };
+  }));
+});

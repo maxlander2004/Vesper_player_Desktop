@@ -45,6 +45,7 @@ const api = {
     openFile: (id: string) => ipcRenderer.invoke('downloads:openFile', id),
     showInFolder: (id: string) => ipcRenderer.invoke('downloads:showInFolder', id),
     defaultDir: () => ipcRenderer.invoke('downloads:defaultDir'),
+    probeSizes: (items: any[]) => ipcRenderer.invoke('downloads:probeSizes', items),
   },
   onDownloadsUpdate: (cb: (q: any) => void) => {
     ipcRenderer.on('downloads:update', (_e, q) => cb(q));

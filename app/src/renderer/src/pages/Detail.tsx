@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { extractEpisodes, extractStream, getActiveVideoModules } from '../lib/api';
 import { pickQuality } from '../lib/quality';
+import { mediaKindFrom } from '../lib/media';
 import { extractSubtitles } from '../../../shared/subtitles';
 import {
   buildEpisodeFilename,
@@ -18,6 +19,12 @@ type PendingDownload =
   | { kind: 'movie'; stream: any }
   | { kind: 'episodes'; episodes: any[]; stream: any };
 
+interface SeasonScope {
+  season: number;
+  seasonEps: any[];
+  allEps: any[];
+}
+
 export default function Detail() {
   const { type, id } = useParams();
   const navigate = useNavigate();
@@ -29,13 +36,18 @@ export default function Detail() {
   const [loading, setLoading] = useState(true);
   const [lang, setLang] = useState('sub');
   const [selectedEps, setSelectedEps] = useState<Set<number>>(new Set());
+  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  const [scopePrompt, setScopePrompt] = useState<SeasonScope | null>(null);
   const [quality, setQuality] = useState(settings?.defaultStreamingQuality || 'Auto');
   const [pending, setPending] = useState<PendingDownload | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [notice, setNotice] = useState('');
   const watchlist = useStore((s) => s.watchlist) || [];
   const setWatchlist = (l: any) => useStore.getState().setWatchlist(l);
-  const isMovie = type === 'movie';
+  const routeIsMovie = type === 'movie';
+  // Some modules mark a movie only with type: 'movie'. Trust the details payload when it says movie or series.
+  const detailsKind = mediaKindFrom(details);
+  const isMovie = detailsKind === 'movie' || (routeIsMovie && detailsKind !== 'series');
 
   // Resolve the source module by trying the active video modules in order.
   const [sourceModule, setSourceModule] = useState<string>('');
@@ -47,6 +59,9 @@ export default function Detail() {
       setDetails(null);
       setEpisodes([]);
       setSourceModule('');
+      setSelectedEps(new Set());
+      setSelectedSeason(null);
+      setScopePrompt(null);
       try {
         const ids = await getActiveVideoModules();
         for (const m of ids) {
@@ -73,11 +88,43 @@ export default function Detail() {
     (async () => {
       try {
         const eps = await extractEpisodes(sourceModule, decoded);
-        if (!cancelled) setEpisodes(eps || []);
+        if (!cancelled) {
+          setEpisodes(eps || []);
+          setSelectedEps(new Set());
+        }
       } catch (e) { console.error(e); }
     })();
     return () => { cancelled = true; };
   }, [sourceModule, decoded, isMovie]);
+
+  // Group episodes by season, in season order, keeping the original index for selection.
+  const seasonGroups = useMemo(() => {
+    const map = new Map<number, Array<{ ep: any; index: number }>>();
+    episodes.forEach((ep, index) => {
+      const season = seasonNumberFrom(ep, 1);
+      if (!map.has(season)) map.set(season, []);
+      map.get(season)!.push({ ep, index });
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([season, list]) => ({
+        season,
+        episodes: list.sort((a, b) => (Number(a.ep?.number) || 0) - (Number(b.ep?.number) || 0)),
+      }));
+  }, [episodes]);
+
+  useEffect(() => {
+    if (seasonGroups.length === 0) {
+      setSelectedSeason(null);
+      return;
+    }
+    if (selectedSeason == null || !seasonGroups.some((g) => g.season === selectedSeason)) {
+      setSelectedSeason(seasonGroups[0].season);
+    }
+  }, [seasonGroups, selectedSeason]);
+
+  const currentGroup = seasonGroups.find((g) => g.season === selectedSeason) || seasonGroups[0] || null;
+  const visibleEps = currentGroup?.episodes || [];
 
   const toggleWatchlist = () => {
     const cur = useStore.getState().watchlist || [];
@@ -121,6 +168,15 @@ export default function Detail() {
   const openEpisodesDownload = (eps: any[]) => {
     if (eps.length === 0) return;
     void openDownload({ kind: 'episodes', episodes: eps, stream: null });
+  };
+
+  const askSeasonScope = () => {
+    if (!currentGroup || episodes.length === 0) return;
+    setScopePrompt({
+      season: currentGroup.season,
+      seasonEps: currentGroup.episodes.map((e) => e.ep),
+      allEps: episodes,
+    });
   };
 
   const saveDownloadDir = async (dir: string) => {
@@ -174,6 +230,8 @@ export default function Detail() {
         filename: buildMovieFilename(showTitle, qLabel),
         mediaId: decoded,
         mediaType: 'movie',
+        episodeHref: decoded,
+        lang,
         subtitles: extractSubtitles(stream),
       });
       queued = 1;
@@ -205,6 +263,8 @@ export default function Detail() {
             mediaType: 'series',
             season,
             episode: ep.number,
+            episodeHref: ep.href,
+            lang,
             subtitles: extractSubtitles(stream),
           });
           queued += 1;
@@ -228,11 +288,14 @@ export default function Detail() {
   if (!details) return <div className="empty"><div className="empty-icon">🎬</div><h3>Not found</h3><p>This title is not in the active source.</p></div>;
 
   const inWatchlist = watchlist.includes(decoded);
-  const allSelected = episodes.length > 0 && selectedEps.size === episodes.length;
+  const allSelected = visibleEps.length > 0 && visibleEps.every((e) => selectedEps.has(e.index));
+  const selectedTotal = episodes.filter((_, i) => selectedEps.has(i)).length;
 
   const toggleSelectAll = () => {
-    if (allSelected) setSelectedEps(new Set());
-    else setSelectedEps(new Set(episodes.map((_, i) => i)));
+    const s = new Set(selectedEps);
+    if (allSelected) visibleEps.forEach((e) => s.delete(e.index));
+    else visibleEps.forEach((e) => s.add(e.index));
+    setSelectedEps(s);
   };
 
   const title = details.title || details.name;
@@ -248,7 +311,7 @@ export default function Detail() {
   const meta = [
     details.year,
     details.status,
-    details.episodes ? `${details.episodes} episodes` : (isMovie ? 'Film' : ''),
+    !isMovie && details.episodes ? `${details.episodes} episodes` : (isMovie ? 'Film' : ''),
   ].filter(Boolean).join('  ·  ');
 
   const qualityOptions = ['Auto', '2160p', '1440p', '1080p', '720p', '480p', '360p', '320p'];
@@ -270,8 +333,16 @@ export default function Detail() {
         )}
 
         <div className="detail-actions">
-          <button className="btn primary" onClick={isMovie ? playMovie : () => episodes[0] && playEpisode(episodes[0])}>▶ Watch</button>
-          <button className="btn" disabled={preparing} onClick={isMovie ? openMovieDownload : () => openEpisodesDownload(episodes)}>
+          <button className="btn primary" onClick={isMovie ? playMovie : () => visibleEps[0] && playEpisode(visibleEps[0].ep)}>▶ Watch</button>
+          <button
+            className="btn"
+            disabled={preparing}
+            onClick={isMovie ? openMovieDownload : () => {
+              if (episodes.length === 0) return;
+              if (seasonGroups.length > 1) askSeasonScope();
+              else openEpisodesDownload(episodes);
+            }}
+          >
             {preparing ? 'Preparing…' : '⬇ Download'}
           </button>
           <button className="btn" onClick={toggleWatchlist}>{inWatchlist ? '★ In Watchlist' : '＋ Watchlist'}</button>
@@ -300,17 +371,41 @@ export default function Detail() {
             <div className="episodes-head">
               <h2>Episodes</h2>
               <div className="episodes-actions">
-                <button className="btn small ghost" disabled={episodes.length === 0} onClick={toggleSelectAll}>
+                <button className="btn small ghost" disabled={visibleEps.length === 0} onClick={toggleSelectAll}>
                   {allSelected ? 'Deselect All' : 'Select All'}
                 </button>
-                <button className="btn small" disabled={episodes.length === 0 || preparing} onClick={() => openEpisodesDownload(episodes)}>Download All</button>
-                <button className="btn small primary" disabled={selectedEps.size === 0 || preparing} onClick={() => openEpisodesDownload(episodes.filter((_, i) => selectedEps.has(i)))}>
-                  Download Selected ({selectedEps.size})
+                <button className="btn small" disabled={episodes.length === 0 || preparing} onClick={askSeasonScope}>
+                  Download Season…
+                </button>
+                <button
+                  className="btn small primary"
+                  disabled={selectedTotal === 0 || preparing}
+                  onClick={() => openEpisodesDownload(episodes.filter((_, i) => selectedEps.has(i)))}
+                >
+                  Download Selected ({selectedTotal})
                 </button>
               </div>
             </div>
+
+            {seasonGroups.length > 0 && (
+              <div className="season-bar" role="tablist" aria-label="Seasons">
+                {seasonGroups.map((g) => (
+                  <button
+                    key={g.season}
+                    role="tab"
+                    aria-selected={g.season === currentGroup?.season}
+                    className={'season-tab' + (g.season === currentGroup?.season ? ' active' : '')}
+                    onClick={() => setSelectedSeason(g.season)}
+                  >
+                    Season {g.season}
+                    <span className="season-count">{g.episodes.length}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="episode-list">
-              {episodes.map((ep, i) => (
+              {visibleEps.map(({ ep, index: i }) => (
                 <div key={ep.id || i} className="episode-row">
                   <input type="checkbox" checked={selectedEps.has(i)} onChange={(e) => {
                     const s = new Set(selectedEps);
@@ -319,7 +414,7 @@ export default function Detail() {
                   }} />
                   <div className="episode-number">{ep.number}</div>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ep.title && ep.title !== `Episode ${ep.number}` ? ep.title : `Episode ${ep.number}`}</div>
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>{ep.title && ep.title !== `Episode ${ep.number}` ? (episodeTitleFrom(ep) || `Episode ${ep.number}`) : `Episode ${ep.number}`}</div>
                     {ep.duration && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{ep.duration}s</div>}
                   </div>
                   <button className="btn small primary" onClick={() => playEpisode(ep)}>Play</button>
@@ -331,6 +426,51 @@ export default function Detail() {
           </div>
         )}
       </div>
+
+      {scopePrompt && (
+        <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setScopePrompt(null); }}>
+          <div className="download-modal" role="dialog" aria-modal="true" aria-label="Choose seasons to download">
+            <div className="module-modal-head">
+              <div>
+                <div className="module-modal-title">What do you want to download?</div>
+                <div className="module-modal-sub">
+                  {title} • {scopePrompt.allEps.length} episode{scopePrompt.allEps.length === 1 ? '' : 's'} in all seasons
+                </div>
+              </div>
+              <button className="module-close" onClick={() => setScopePrompt(null)} aria-label="Close">✕</button>
+            </div>
+            <div className="download-note" style={{ marginBottom: 16 }}>
+              Do you want to download only Season {scopePrompt.season} ({scopePrompt.seasonEps.length} episode{scopePrompt.seasonEps.length === 1 ? '' : 's'}),
+              or all seasons ({scopePrompt.allEps.length} episode{scopePrompt.allEps.length === 1 ? '' : 's'})?
+            </div>
+            <div className="module-modal-foot" style={{ flexWrap: 'wrap' }}>
+              <button className="btn ghost" onClick={() => setScopePrompt(null)}>Cancel</button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  className="btn"
+                  onClick={() => {
+                    const eps = scopePrompt.allEps;
+                    setScopePrompt(null);
+                    openEpisodesDownload(eps);
+                  }}
+                >
+                  All seasons ({scopePrompt.allEps.length})
+                </button>
+                <button
+                  className="btn primary"
+                  onClick={() => {
+                    const eps = scopePrompt.seasonEps;
+                    setScopePrompt(null);
+                    openEpisodesDownload(eps);
+                  }}
+                >
+                  Only Season {scopePrompt.season} ({scopePrompt.seasonEps.length})
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <DownloadDialog
         open={!!pending}

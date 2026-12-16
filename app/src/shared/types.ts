@@ -117,6 +117,10 @@ export interface DownloadItem {
   mediaType?: 'movie' | 'series';
   season?: number;
   episode?: number;
+  episodeHref?: string;
+  lang?: string;
+  segmentsDone?: number;
+  segmentsTotal?: number;
   subtitles?: SubtitleSource[];
   subtitleLabels?: string[];
   subtitleWarning?: string;

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store';
+import { mediaKindFrom } from '../lib/media';
 
 export interface HeroSlide {
   href?: string;
@@ -61,8 +62,7 @@ export default function HeroCarousel({ items, mediaType = 'auto' }: Props) {
   ].filter(Boolean).join('  •  ');
 
   const openDetail = () => {
-    const format = String(current.format || '').toUpperCase();
-    const type = mediaType === 'auto' ? (format === 'MOVIE' ? 'movie' : 'series') : mediaType;
+    const type = mediaType === 'auto' ? (mediaKindFrom(current) || 'series') : mediaType;
     navigate(`/detail/${type}/${encodeURIComponent(mediaId)}`);
   };
 

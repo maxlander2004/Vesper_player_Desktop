@@ -1,4 +1,4 @@
-import { shell } from 'electron';
+import { shell, Notification } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -7,11 +7,16 @@ import { downloadHlsStream } from './hlsDownload';
 import { downloadSubtitleFiles, embedSubtitlesInVideo } from './subtitles';
 import { extractSubtitles } from '../../shared/subtitles';
 import { storage } from './storage';
+import { moduleManager } from './moduleManager';
 import type { DownloadItem } from '../../shared/types';
 import { retryDelay } from '../../shared/retry';
 
 const MAX_ATTEMPTS = 12;
 const STALL_TIMEOUT_MS = 30000;
+
+function isExpiredLinkError(message: string): boolean {
+  return /HTTP\s+(400|401|403|404|410)|expired|for playlist/i.test(message);
+}
 
 function resolveFfmpeg(): string | null {
   const exe = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
@@ -76,6 +81,10 @@ class DownloadManager {
       mediaType: item.mediaType,
       season: item.season,
       episode: item.episode,
+      episodeHref: item.episodeHref,
+      lang: item.lang,
+      segmentsDone: 0,
+      segmentsTotal: 0,
       subtitles: Array.isArray(item.subtitles) ? item.subtitles : extractSubtitles(item),
     };
     // check existing partial file for resume
@@ -354,6 +363,7 @@ class DownloadManager {
       } else {
         // Keep the partial file and retry with backoff. This lets downloads finish on unstable networks.
         try { if (fs.existsSync(pp)) it.downloadedBytes = fs.statSync(pp).size; } catch {}
+        if (isExpiredLinkError(String(e?.message || ''))) await this.refreshStream(it);
         if ((it.attempts || 0) < MAX_ATTEMPTS) {
           const delay = retryDelay(it.attempts || 1);
           it.status = 'queued';
@@ -421,7 +431,37 @@ class DownloadManager {
     this.finish(it, fp);
   }
 
+  // Stream links expire. Ask the module for a fresh link before a retry.
+  private async refreshStream(it: DownloadItem) {
+    if (!it.sourceModule || !it.episodeHref) return;
+    try {
+      const fresh = await moduleManager.call(it.sourceModule, 'extractStreamUrl', it.episodeHref, it.lang || 'sub');
+      if (!fresh) return;
+      const rawQualities = Array.isArray(fresh.qualities) ? fresh.qualities : [];
+      const normalized = rawQualities
+        .map((q: any) => ({
+          label: String(q?.label || q?.quality || q?.name || ''),
+          url: q?.url || q?.streamUrl || q?.src || q?.file || q?.link,
+          headers: q?.headers,
+        }))
+        .filter((q: any) => !!q.url);
+      const chosen = normalized.find((q: any) => q.label === it.quality) || normalized[0];
+      const newUrl = chosen?.url || fresh.url || fresh.streamUrl || fresh.stream || fresh.src || fresh.file || fresh.link;
+      if (!newUrl || typeof newUrl !== 'string') return;
+      if (newUrl !== it.url) {
+        it.url = newUrl;
+        it.headers = chosen?.headers || fresh.headers || it.headers;
+        it.totalBytes = 0;
+        it.segmentsDone = 0;
+        it.segmentsTotal = 0;
+      }
+    } catch (e) {
+      console.error('Could not refresh the stream link', e);
+    }
+  }
+
   private finish(it: DownloadItem, fp: string) {
+    const wasCompleted = it.status === 'completed';
     try {
       const size = fs.statSync(fp).size;
       it.downloadedBytes = size;
@@ -431,8 +471,19 @@ class DownloadManager {
     it.speed = 0;
     it.eta = 0;
     it.error = undefined;
+    it.segmentsDone = it.segmentsTotal || it.segmentsDone;
     this.persist();
     this.emit();
+    if (!wasCompleted) {
+      try {
+        if (Notification.isSupported()) {
+          const body = [it.title, it.episodeInfo].filter(Boolean).join(' \u2014 ');
+          const n = new Notification({ title: 'Download complete', body });
+          n.on('click', () => { try { shell.openPath(fp); } catch {} });
+          n.show();
+        }
+      } catch {}
+    }
   }
 
   // Download an HLS stream as one MP4 file. Segments are fetched in Node, then joined by ffmpeg.
@@ -446,6 +497,9 @@ class DownloadManager {
     try { fs.mkdirSync(path.dirname(fp), { recursive: true }); } catch {}
     try { if (fs.existsSync(pp)) fs.unlinkSync(pp); } catch {}
     it.downloadedBytes = 0;
+    it.totalBytes = 0;
+    it.segmentsDone = 0;
+    it.segmentsTotal = 0;
     it.speed = 0;
     it.eta = 0;
     this.emit();
@@ -462,6 +516,8 @@ class DownloadManager {
           if (p.totalBytes > 0) it.totalBytes = p.totalBytes;
           if (p.speedMBps > 0) it.speed = p.speedMBps;
           it.eta = p.eta;
+          it.segmentsDone = p.segmentsDone || 0;
+          it.segmentsTotal = p.segmentsTotal || 0;
           this.emit();
         },
       });

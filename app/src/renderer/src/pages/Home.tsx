@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { discoveryHomeAll } from '../lib/api';
-import { displayMediaTitle, episodeNumberFrom, initialsFor } from '../lib/media';
+import { displayMediaTitle, episodeNumberFrom, initialsFor, mediaKindFrom } from '../lib/media';
 import { useStore } from '../store';
 import HeroCarousel from '../components/HeroCarousel';
 import ModuleSwitcher from '../components/ModuleSwitcher';
@@ -145,7 +145,7 @@ export default function Home() {
                   <div
                     key={`${item.href || item.id || item.title}-${i}`}
                     className="card"
-                    onClick={() => navigate(`/detail/${(item.format || '').toUpperCase() === 'MOVIE' ? 'movie' : 'series'}/${encodeURIComponent(item.href || item.id)}`)}
+                    onClick={() => navigate(`/detail/${mediaKindFrom(item) || 'series'}/${encodeURIComponent(item.href || item.id)}`)}
                   >
                     <div className="poster-wrap">
                       {item.image || item.backdrop || item.poster

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { searchAll } from '../lib/api';
+import { mediaKindFrom } from '../lib/media';
 import { useStore } from '../store';
 
 export default function Search() {
@@ -23,8 +24,8 @@ export default function Search() {
     setSearched(true);
     const r = await searchAll(text, { allModules });
     let filtered = r;
-    if (type === 'movie') filtered = filtered.filter((x: any) => (x.format || '').toUpperCase() === 'MOVIE');
-    if (type === 'series') filtered = filtered.filter((x: any) => (x.format || '').toUpperCase() !== 'MOVIE');
+    if (type === 'movie') filtered = filtered.filter((x: any) => mediaKindFrom(x) === 'movie');
+    if (type === 'series') filtered = filtered.filter((x: any) => mediaKindFrom(x) !== 'movie');
     if (source !== 'all') filtered = filtered.filter((x: any) => x.sourceModule === source);
     setItems(filtered);
     setLoading(false);
@@ -93,7 +94,7 @@ export default function Search() {
             <div
               key={`${it.sourceModule || ''}-${it.href || it.id || it.title}`}
               className="card"
-              onClick={() => navigate(`/detail/${(it.format || '').toUpperCase() === 'MOVIE' ? 'movie' : 'series'}/${encodeURIComponent(it.href || it.id)}`)}
+              onClick={() => navigate(`/detail/${mediaKindFrom(it) || 'series'}/${encodeURIComponent(it.href || it.id)}`)}
             >
               <div className="poster-wrap">
                 {it.image || it.backdrop || it.poster

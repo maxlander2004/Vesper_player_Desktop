@@ -26,7 +26,12 @@ export function episodeTitleFrom(ep: any): string {
   const raw = String(ep?.title || '').trim();
   const num = ep?.number;
   if (!raw || /^episode\s*\d+$/i.test(raw) || raw === String(num)) return '';
-  return raw.replace(/^S\d{1,2}E\d{1,3}\s*[-–:]?\s*/i, '').trim();
+  const cleaned = raw
+    .replace(/^S\d{1,2}E\d{1,3}\s*[-–:]?\s*/i, '')
+    .replace(/^Season\s*\d+\s*Episode\s*\d+\s*[-–:]?\s*/i, '')
+    .trim();
+  if (!cleaned || /^episode\s*\d+$/i.test(cleaned) || cleaned === String(num)) return '';
+  return cleaned;
 }
 
 export function buildMovieFilename(title: string, quality: string): string {

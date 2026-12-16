@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { searchAll } from '../lib/api';
+import { mediaKindFrom } from '../lib/media';
 import { useStore } from '../store';
 import HeroCarousel from './HeroCarousel';
 import ModuleSwitcher from './ModuleSwitcher';
@@ -18,8 +19,8 @@ export default function CatalogPage({ kind }: { kind: 'movie' | 'series' }) {
       try {
         const r = await searchAll('');
         const filtered = kind === 'movie'
-          ? r.filter((x: any) => (x.format || '').toUpperCase() === 'MOVIE')
-          : r.filter((x: any) => (x.format || '').toUpperCase() !== 'MOVIE');
+          ? r.filter((x: any) => mediaKindFrom(x) === 'movie')
+          : r.filter((x: any) => mediaKindFrom(x) !== 'movie');
         if (!cancelled) setItems(filtered);
       } catch (e) {
         console.error(e);
@@ -67,7 +68,7 @@ export default function CatalogPage({ kind }: { kind: 'movie' | 'series' }) {
                   <div
                     key={it.href || it.id || it.title}
                     className="card"
-                    onClick={() => navigate(`/detail/${kind}/${encodeURIComponent(it.href || it.id)}`)}
+                    onClick={() => navigate(`/detail/${mediaKindFrom(it) || kind}/${encodeURIComponent(it.href || it.id)}`)}
                   >
                     <div className="poster-wrap">
                       {it.image || it.backdrop || it.poster
