@@ -4,6 +4,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import ffmpegStatic from 'ffmpeg-static';
 import { downloadHlsStream } from './hlsDownload';
+import { downloadSubtitleFiles, embedSubtitlesInVideo } from './subtitles';
+import { extractSubtitles } from '../../shared/subtitles';
 import { storage } from './storage';
 import type { DownloadItem } from '../../shared/types';
 import { retryDelay } from '../../shared/retry';
@@ -74,6 +76,7 @@ class DownloadManager {
       mediaType: item.mediaType,
       season: item.season,
       episode: item.episode,
+      subtitles: Array.isArray(item.subtitles) ? item.subtitles : extractSubtitles(item),
     };
     // check existing partial file for resume
     const fp = path.join(di.destination, di.filename);
@@ -222,7 +225,7 @@ class DownloadManager {
       }
       if (urlLooksHls) {
         await this.downloadHls(it, controller, fp, pp, headers);
-        this.finish(it, fp);
+        await this.complete(it, fp);
         return;
       }
       // Abort the request if the connection stalls with no new data.
@@ -258,7 +261,7 @@ class DownloadManager {
       if (urlLooksHls || contentType.includes('mpegurl')) {
         try { await res.body?.cancel(); } catch {}
         await this.downloadHls(it, controller, fp, pp, headers);
-        this.finish(it, fp);
+        await this.complete(it, fp);
         return;
       }
 
@@ -272,7 +275,7 @@ class DownloadManager {
       if (head.startsWith('#EXTM3U')) {
         try { await reader.cancel(); } catch {}
         await this.downloadHls(it, controller, fp, pp, headers);
-        this.finish(it, fp);
+        await this.complete(it, fp);
         return;
       }
       if (contentType.includes('text/html') || /^<!doctype|^<html/i.test(head)) {
@@ -342,7 +345,7 @@ class DownloadManager {
           fs.renameSync(pp, fp);
         }
       } catch {}
-      this.finish(it, fp);
+      await this.complete(it, fp);
     } catch (e: any) {
       const paused = (it.status as string) === 'paused';
       const cancelled = (it.status as string) === 'cancelled';
@@ -371,6 +374,51 @@ class DownloadManager {
       this.controllers.delete(id);
       this.schedule();
     }
+  }
+
+  // Download clearly named subtitle files, then add them inside the video as labeled tracks.
+  private async complete(it: DownloadItem, fp: string) {
+    const subs = Array.isArray(it.subtitles) ? it.subtitles : [];
+    if (subs.length > 0) {
+      it.speed = 0;
+      it.eta = 0;
+      this.emit();
+      const result = await downloadSubtitleFiles({
+        subtitles: subs,
+        baseHeaders: it.headers || {},
+        baseUrl: it.url,
+        videoPath: fp,
+        signal: this.controllers.get(it.id)?.signal,
+      });
+      const warnings: string[] = [];
+      if (result.files.length > 0) {
+        it.subtitleLabels = result.files.map((f) => f.label);
+        const ffmpeg = resolveFfmpeg();
+        if (ffmpeg) {
+          try {
+            await embedSubtitlesInVideo({
+              ffmpegPath: ffmpeg,
+              videoPath: fp,
+              files: result.files,
+              signal: this.controllers.get(it.id)?.signal,
+            });
+          } catch {
+            warnings.push('Subtitle files are saved next to the video, but they could not be added inside the video.');
+          }
+        } else {
+          warnings.push('Subtitle files are saved next to the video. The converter is missing, so they are not inside the video.');
+        }
+      } else {
+        warnings.push('Subtitles could not be downloaded.');
+      }
+      if (result.errors.length > 0 && result.files.length > 0) {
+        warnings.push('Some subtitle tracks failed to download.');
+      }
+      it.subtitleWarning = warnings.length ? warnings.join(' ') : undefined;
+      this.persist();
+      this.emit();
+    }
+    this.finish(it, fp);
   }
 
   private finish(it: DownloadItem, fp: string) {

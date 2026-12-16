@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { pickQuality } from '../lib/quality';
 import { availableQualities, QUALITY_ORDER } from '../lib/downloads';
+import { subtitleLabelList } from '../../../shared/subtitles';
 
 export interface DownloadChoice {
   quality: string;
@@ -26,6 +27,7 @@ export default function DownloadDialog({ open, title, isSeries, count, firstStre
   const [quality, setQuality] = useState(initialLabel);
   const [dir, setDir] = useState(downloadDir || '');
   const [busy, setBusy] = useState(false);
+  const subtitleLabels = subtitleLabelList(firstStream);
 
   useEffect(() => {
     if (!open) return;
@@ -111,6 +113,9 @@ export default function DownloadDialog({ open, title, isSeries, count, firstStre
 
         <div className="download-note">
           The download is saved as one complete video file. It keeps going and resumes if the network drops.
+          {subtitleLabels.length > 0
+            ? ` Subtitles will be added inside the video and saved as labeled files: ${subtitleLabels.join(', ')}.`
+            : ' No subtitles are available for this stream.'}
         </div>
 
         <div className="module-modal-foot">

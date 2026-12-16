@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { extractEpisodes, extractStream, getActiveVideoModules } from '../lib/api';
 import { pickQuality } from '../lib/quality';
+import { extractSubtitles } from '../../../shared/subtitles';
 import {
   buildEpisodeFilename,
   buildMovieFilename,
@@ -173,6 +174,7 @@ export default function Detail() {
         filename: buildMovieFilename(showTitle, qLabel),
         mediaId: decoded,
         mediaType: 'movie',
+        subtitles: extractSubtitles(stream),
       });
       queued = 1;
     } else {
@@ -203,6 +205,7 @@ export default function Detail() {
             mediaType: 'series',
             season,
             episode: ep.number,
+            subtitles: extractSubtitles(stream),
           });
           queued += 1;
         } catch (e) {

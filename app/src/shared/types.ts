@@ -1,3 +1,5 @@
+import type { SubtitleSource } from './subtitles';
+
 export type QualityLabel = 'Auto' | '320p' | '360p' | '480p' | '720p' | '1080p' | '1440p' | '2160p';
 
 export interface StreamQuality {
@@ -115,6 +117,9 @@ export interface DownloadItem {
   mediaType?: 'movie' | 'series';
   season?: number;
   episode?: number;
+  subtitles?: SubtitleSource[];
+  subtitleLabels?: string[];
+  subtitleWarning?: string;
 }
 
 export interface WatchProgress {

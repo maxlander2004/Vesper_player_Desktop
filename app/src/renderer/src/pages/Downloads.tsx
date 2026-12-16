@@ -60,6 +60,10 @@ export default function Downloads() {
               </>}
               <button className="btn small ghost" onClick={() => window.api.downloads.remove(d.id)}>Remove</button>
             </div>
+            {Array.isArray(d.subtitleLabels) && d.subtitleLabels.length > 0 && (
+              <div style={{ color: 'var(--text-muted)', fontSize: 12, marginTop: 6 }}>Subtitles: {d.subtitleLabels.join(', ')}</div>
+            )}
+            {d.subtitleWarning && <div style={{ color: '#ffb86b', fontSize: 12, marginTop: 4 }}>{d.subtitleWarning}</div>}
             {d.error && <div style={{ color: 'var(--bad)', fontSize: 12, marginTop: 6 }}>{d.error}</div>}
           </div>
         ))}
