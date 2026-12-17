@@ -134,6 +134,7 @@ class ModuleManager {
 
     const installed = storage.getInstalledModules();
     installed[moduleId] = {
+      name: m.name,
       version: m.version,
       path: dir,
       installedAt: Date.now(),

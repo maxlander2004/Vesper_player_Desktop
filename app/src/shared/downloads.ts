@@ -34,6 +34,37 @@ export function findBlockingDownload(queue: any[], target: DownloadTarget): any 
   return null;
 }
 
+function normalizeTitle(value: any): string {
+  return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+// Match a downloaded item to a title across different plugins/sources.
+// This lets a movie downloaded in one plugin show as downloaded in another plugin.
+export function findBlockingDownloadByTitle(queue: any[], title: any, target: DownloadTarget): any | null {
+  const wantedTitle = normalizeTitle(title);
+  if (!wantedTitle) return null;
+  const targetType = target?.mediaType || 'movie';
+  for (const item of queue || []) {
+    if (!item || !isBlockingDownloadStatus(String(item.status || ''))) continue;
+    const itemType = item.mediaType || 'movie';
+    if (itemType !== targetType) continue;
+    if (normalizeTitle(item.title) !== wantedTitle) continue;
+    if (targetType === 'series') {
+      if (target?.season != null && item.season != null && Number(target.season) !== Number(item.season)) continue;
+      if (target?.episode != null && item.episode != null && Number(target.episode) !== Number(item.episode)) continue;
+    }
+    return item;
+  }
+  return null;
+}
+
+// Try the exact media id first, then fall back to a title match across plugins.
+export function findBlockingDownloadAny(queue: any[], target: DownloadTarget, title?: any): any | null {
+  const byId = findBlockingDownload(queue, target);
+  if (byId) return byId;
+  return findBlockingDownloadByTitle(queue, title, target);
+}
+
 const STANDARD_HEIGHTS = [2160, 1440, 1080, 720, 480, 360, 320];
 
 // Turn a real video height from the file into a quality label like "720p".

@@ -115,6 +115,8 @@ export interface DownloadItem {
   attempts?: number;
   mediaId?: string;
   mediaType?: 'movie' | 'series';
+  image?: string;
+  poster?: string;
   season?: number;
   episode?: number;
   episodeHref?: string;

@@ -12,12 +12,26 @@ export default function Search() {
   const [q, setQ] = useState(urlQ);
   const [type, setType] = useState<'all' | 'movie' | 'series'>('all');
   const [source, setSource] = useState<string>('all');
-  const [allModules, setAllModules] = useState(false);
+  const [allModules, setAllModules] = useState(true);
+  const [moduleNames, setModuleNames] = useState<Record<string, string>>({});
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState('');
   const requestRef = useRef(0);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const installed = await window.api.modules.installed();
+        const map: Record<string, string> = {};
+        Object.entries(installed || {}).forEach(([id, info]: any) => {
+          map[id] = info?.name || info?.moduleJson?.name || id;
+        });
+        setModuleNames(map);
+      } catch {}
+    })();
+  }, []);
 
   const run = async (query: string = q) => {
     const text = query.trim();
@@ -72,6 +86,13 @@ export default function Search() {
   }, [urlQ, activeSourceId, allModules, type, source]);
 
   const sources = Array.from(new Set(items.map((i) => i.sourceModule)));
+  const grouped = items.reduce((acc: Record<string, any[]>, it: any) => {
+    const key = it.sourceModule || 'Unknown';
+    if (!acc[key]) acc[key] = [];
+    acc[key].push(it);
+    return acc;
+  }, {});
+  const groupEntries = Object.entries(grouped);
 
   const typeLabels: Record<string, string> = { all: 'All', movie: 'Movies', series: 'TV' };
 
@@ -112,23 +133,30 @@ export default function Search() {
         </div>
       )}
       {!loading && searched && !error && items.length > 0 && (
-        <div className="grid">
-          {items.map((it) => (
-            <div
-              key={`${it.sourceModule || ''}-${it.href || it.id || it.title}`}
-              className="card"
-              onClick={() => navigate(`/detail/${mediaKindFrom(it) || 'series'}/${encodeURIComponent(it.href || it.id)}`)}
-            >
-              <div className="poster-wrap">
-                {it.image || it.backdrop || it.poster
-                  ? <img src={it.image || it.backdrop || it.poster} alt={it.title} loading="lazy" />
-                  : <div className="poster-fallback">{it.title}</div>}
-                {it.sourceModule && <span className="source-tag">{it.sourceModule}</span>}
+        <div>
+          {groupEntries.map(([src, list]) => (
+            <section key={src} style={{ marginBottom: 24 }}>
+              <h3 style={{ margin: '12px 0 8px', fontSize: 16, fontWeight: 700 }}>{moduleNames[src] || src}</h3>
+              <div className="grid">
+                {(list as any[]).map((it) => (
+                  <div
+                    key={`${it.sourceModule || ''}-${it.href || it.id || it.title}`}
+                    className="card"
+                    onClick={() => navigate(`/detail/${mediaKindFrom(it) || 'series'}/${encodeURIComponent(it.href || it.id)}`)}
+                  >
+                    <div className="poster-wrap">
+                      {it.image || it.backdrop || it.poster
+                        ? <img src={it.image || it.backdrop || it.poster} alt={it.title} loading="lazy" />
+                        : <div className="poster-fallback">{it.title}</div>}
+                      {it.sourceModule && <span className="source-tag">{it.sourceModule}</span>}
+                    </div>
+                    <div className="meta">
+                      <div className="title">{it.title}</div>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="meta">
-                <div className="title">{it.title}</div>
-              </div>
-            </div>
+            </section>
           ))}
         </div>
       )}

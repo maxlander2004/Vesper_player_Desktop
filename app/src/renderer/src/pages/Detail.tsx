@@ -5,7 +5,7 @@ import { isInWatchlist, toggleWatchlistList } from '../lib/watchlist';
 import { pickQuality } from '../lib/quality';
 import { mediaKindFrom } from '../lib/media';
 import { extractSubtitles } from '../../../shared/subtitles';
-import { findBlockingDownload } from '../../../shared/downloads';
+import { findBlockingDownloadAny } from '../../../shared/downloads';
 import {
   buildEpisodeFilename,
   buildMovieFilename,
@@ -191,8 +191,9 @@ export default function Detail() {
       episodeHref: ep?.href,
     };
   };
-  const episodeBlock = (ep: any) => findBlockingDownload(useStore.getState().downloads || [], episodeTarget(ep));
-  const movieBlock = findBlockingDownload(useStore.getState().downloads || [], { mediaId: decoded, mediaType: 'movie', episodeHref: decoded });
+  const showTitle = details?.title || details?.name || (isMovie ? 'Movie' : 'Series');
+  const episodeBlock = (ep: any) => findBlockingDownloadAny(useStore.getState().downloads || [], episodeTarget(ep), showTitle);
+  const movieBlock = findBlockingDownloadAny(useStore.getState().downloads || [], { mediaId: decoded, mediaType: 'movie', episodeHref: decoded }, showTitle);
 
   const openDownload = async (target: PendingDownload) => {
     if (!sourceModule) return;
@@ -284,7 +285,7 @@ export default function Detail() {
 
     if (target.kind === 'movie') {
       const stream = target.stream;
-      if (findBlockingDownload(useStore.getState().downloads || [], { mediaId: decoded, mediaType: 'movie', episodeHref: decoded })) {
+      if (findBlockingDownloadAny(useStore.getState().downloads || [], { mediaId: decoded, mediaType: 'movie', episodeHref: decoded }, showTitle)) {
         skipped += 1;
       } else {
         const resolved = resolveDownloadUrl(stream);
@@ -305,6 +306,7 @@ export default function Detail() {
           mediaType: 'movie',
           episodeHref: decoded,
           lang,
+          image: details?.image || details?.poster || details?.backdrop,
           subtitles: extractSubtitles(stream),
         });
         if (added?.duplicate) skipped += 1; else queued += 1;
@@ -313,7 +315,7 @@ export default function Detail() {
       const eps = target.episodes;
       for (const ep of eps) {
         try {
-          if (findBlockingDownload(useStore.getState().downloads || [], episodeTarget(ep))) {
+          if (findBlockingDownloadAny(useStore.getState().downloads || [], episodeTarget(ep), showTitle)) {
             skipped += 1;
             continue;
           }
@@ -343,6 +345,7 @@ export default function Detail() {
             episode: ep.number,
             episodeHref: ep.href,
             lang,
+            image: details?.image || details?.poster || details?.backdrop,
             subtitles: extractSubtitles(stream),
           });
           if (added?.duplicate) skipped += 1;

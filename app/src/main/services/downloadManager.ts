@@ -10,7 +10,7 @@ import { storage } from './storage';
 import { moduleManager } from './moduleManager';
 import type { DownloadItem } from '../../shared/types';
 import { retryDelay } from '../../shared/retry';
-import { findBlockingDownload, qualityLabelFromHeight } from '../../shared/downloads';
+import { findBlockingDownload, findBlockingDownloadByTitle, qualityLabelFromHeight } from '../../shared/downloads';
 
 const MAX_ATTEMPTS = 12;
 const STALL_TIMEOUT_MS = 30000;
@@ -106,16 +106,22 @@ class DownloadManager {
   list() { return this.queue; }
 
   add(item: Partial<DownloadItem>) {
+    const target = {
+      mediaId: item.mediaId,
+      mediaType: item.mediaType,
+      season: item.season,
+      episode: item.episode,
+      episodeHref: item.episodeHref,
+    };
+    let existing: any = null;
     if (item.mediaId) {
-      const existing = findBlockingDownload(this.queue, {
-        mediaId: item.mediaId,
-        mediaType: item.mediaType,
-        season: item.season,
-        episode: item.episode,
-        episodeHref: item.episodeHref,
-      });
-      if (existing) return { ...existing, duplicate: true };
+      existing = findBlockingDownload(this.queue, target);
     }
+    if (!existing) {
+      existing = findBlockingDownloadByTitle(this.queue, item.title, target);
+    }
+    if (existing) return { ...existing, duplicate: true };
+
     const di: DownloadItem = {
       id: genId(),
       title: item.title || 'Download',
@@ -138,6 +144,8 @@ class DownloadManager {
       episode: item.episode,
       episodeHref: item.episodeHref,
       lang: item.lang,
+      image: item.image,
+      poster: item.poster,
       segmentsDone: 0,
       segmentsTotal: 0,
       subtitles: Array.isArray(item.subtitles) ? item.subtitles : extractSubtitles(item),
@@ -558,7 +566,7 @@ class DownloadManager {
       if (newUrl !== it.url) {
         it.url = newUrl;
         it.headers = chosen?.headers || fresh.headers || it.headers;
-        it.totalBytes = 0;
+        // Keep the already downloaded bytes so the download resumes instead of restarting.
         it.segmentsDone = 0;
         it.segmentsTotal = 0;
       }
