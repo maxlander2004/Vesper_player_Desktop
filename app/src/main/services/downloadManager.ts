@@ -1,4 +1,4 @@
-import { shell, Notification } from 'electron';
+import { app, shell, Notification } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -26,6 +26,15 @@ function resolveFfmpeg(): string | null {
     ffmpegStatic || '',
   ];
   return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
+
+function resolveNotificationIcon(): string | undefined {
+  const candidates = [
+    path.join(process.resourcesPath || '', 'icon.png'),
+    path.join(app.getAppPath(), 'resources', 'icon.png'),
+    path.join(app.getAppPath(), 'build', 'icon.png'),
+  ];
+  return candidates.find((p) => p && fs.existsSync(p));
 }
 
 function genId() { return 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8); }
@@ -561,7 +570,7 @@ class DownloadManager {
       try {
         if (Notification.isSupported()) {
           const body = [it.title, it.episodeInfo].filter(Boolean).join(' \u2014 ');
-          const n = new Notification({ title: 'Download complete', body });
+          const n = new Notification({ title: 'Download complete', body, icon: resolveNotificationIcon() });
           n.on('click', () => { try { shell.openPath(fp); } catch {} });
           n.show();
         }

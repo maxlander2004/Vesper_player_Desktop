@@ -9,6 +9,9 @@ import { setUpdateWindow, checkForUpdates, downloadUpdate, installUpdate, getUpd
 
 let mainWindow: BrowserWindow | null = null;
 
+// Use the installed app identity so Windows shows the real app name and icon in notifications.
+if (process.platform === 'win32') app.setAppUserModelId('com.vesper.player');
+
 function resolveWindowIcon(): string | undefined {
   const candidates = [
     path.join(process.resourcesPath || '', 'icon.png'),
