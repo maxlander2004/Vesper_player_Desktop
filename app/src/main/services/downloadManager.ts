@@ -84,7 +84,11 @@ class DownloadManager {
     const saved = storage.getDownloadQueue();
     this.queue = (saved || []).map((d: any) => {
       // Resume interrupted downloads automatically (for example after an unstable network or app restart).
-      if (d.status === 'downloading' || d.status === 'queued') d.status = 'queued';
+      if (d.status === 'downloading' || d.status === 'queued') {
+        d.status = 'queued';
+        d.attempts = 0;
+        d.error = undefined;
+      }
       return d;
     });
     this.persist();
@@ -168,6 +172,7 @@ class DownloadManager {
     if (!it) return;
     if (it.status === 'completed' || it.status === 'cancelled') return;
     it.status = 'queued';
+    it.attempts = 0;
     it.error = undefined;
     this.persist();
     this.emit();
@@ -200,7 +205,9 @@ class DownloadManager {
   retry(id: string) {
     const it = this.queue.find((d) => d.id === id);
     if (!it) return;
+    this.retryPending.delete(id);
     it.status = 'queued';
+    it.attempts = 0;
     it.error = undefined;
     this.persist();
     this.emit();
@@ -417,18 +424,25 @@ class DownloadManager {
       } else {
         // Keep the partial file and retry with backoff. This lets downloads finish on unstable networks.
         try { if (fs.existsSync(pp)) it.downloadedBytes = fs.statSync(pp).size; } catch {}
-        if (isExpiredLinkError(String(e?.message || ''))) await this.refreshStream(it);
+        const rawMessage = String(e?.message || e);
+        const shouldRefresh = /HTTP\s+(4\d\d|5\d\d)|expired|for playlist|timed out|fetch failed|network/i.test(rawMessage);
+        let refreshed = false;
+        if (shouldRefresh) {
+          const previousUrl = it.url;
+          await this.refreshStream(it);
+          if (it.url && it.url !== previousUrl) refreshed = true;
+        }
         if ((it.attempts || 0) < MAX_ATTEMPTS) {
           const delay = retryDelay(it.attempts || 1);
           it.status = 'queued';
-          it.error = `${String(e?.message || e)} (retrying in ${Math.round(delay / 1000)}s)`;
+          it.error = this.retryMessage(rawMessage, delay, refreshed);
           this.retryPending.add(id);
           this.persist();
           this.emit();
           setTimeout(() => { this.retryPending.delete(id); this.schedule(); }, delay);
         } else {
           it.status = 'failed';
-          it.error = String(e?.message || e);
+          it.error = this.failedMessage(rawMessage);
           this.persist();
           this.emit();
         }
@@ -527,7 +541,8 @@ class DownloadManager {
   private async refreshStream(it: DownloadItem) {
     if (!it.sourceModule || !it.episodeHref) return;
     try {
-      const fresh = await moduleManager.call(it.sourceModule, 'extractStreamUrl', it.episodeHref, it.lang || 'sub');
+      const rawFresh = await moduleManager.call(it.sourceModule, 'extractStreamUrl', it.episodeHref, it.lang || 'sub');
+      const fresh = typeof rawFresh === 'string' ? (() => { try { return JSON.parse(rawFresh); } catch { return null; } })() : rawFresh;
       if (!fresh) return;
       const rawQualities = Array.isArray(fresh.qualities) ? fresh.qualities : [];
       const normalized = rawQualities
@@ -538,7 +553,7 @@ class DownloadManager {
         }))
         .filter((q: any) => !!q.url);
       const chosen = normalized.find((q: any) => q.label === it.quality) || normalized[0];
-      const newUrl = chosen?.url || fresh.url || fresh.streamUrl || fresh.stream || fresh.src || fresh.file || fresh.link;
+      const newUrl = chosen?.url || fresh.url || fresh.streamUrl || fresh.src || fresh.file || fresh.link || (typeof fresh.stream === 'string' ? fresh.stream : undefined);
       if (!newUrl || typeof newUrl !== 'string') return;
       if (newUrl !== it.url) {
         it.url = newUrl;
@@ -550,6 +565,32 @@ class DownloadManager {
     } catch (e) {
       console.error('Could not refresh the stream link', e);
     }
+  }
+
+  private retryMessage(rawMessage: string, delay: number, refreshed: boolean): string {
+    const secs = Math.round(delay / 1000);
+    if (refreshed) return `Stream link was renewed. Retrying in ${secs}s.`;
+    if (/HTTP\s+(401|403|404|410)/i.test(rawMessage) || /expired|for playlist/i.test(rawMessage)) {
+      return `Stream link expired. Retrying in ${secs}s.`;
+    }
+    if (/HTTP\s+5\d\d/i.test(rawMessage)) {
+      const status = (rawMessage.match(/HTTP\s+(5\d\d)/i)?.[1]) || '522';
+      return `Source server is busy (HTTP ${status}). Retrying in ${secs}s.`;
+    }
+    if (/timed out|fetch failed|network/i.test(rawMessage)) {
+      return `Network problem. Retrying in ${secs}s.`;
+    }
+    return `${rawMessage} (retrying in ${secs}s)`;
+  }
+
+  private failedMessage(rawMessage: string): string {
+    if (/HTTP\s+(401|403|404|410)/i.test(rawMessage) || /expired|for playlist/i.test(rawMessage)) {
+      return 'Stream link expired. Retry later, or try another source.';
+    }
+    if (/HTTP\s+5\d\d/i.test(rawMessage)) {
+      return `Source server is busy (${rawMessage.match(/HTTP\s+5\d\d/i)?.[0] || 'HTTP 522'}). Retry later.`;
+    }
+    return rawMessage;
   }
 
   private finish(it: DownloadItem, fp: string) {

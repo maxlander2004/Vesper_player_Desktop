@@ -211,11 +211,31 @@ class ModuleManager {
   }
 
   async call(moduleId: string, fn: string, ...args: any[]) {
-    const sb = this.sandboxes.get(moduleId);
+    let sb = this.sandboxes.get(moduleId);
+    if (!sb) {
+      // Load the module again when its sandbox is missing (for example after an update).
+      await this.loadModule(moduleId);
+      sb = this.sandboxes.get(moduleId);
+    }
     if (!sb) throw new Error('Module not loaded: ' + moduleId);
     const f = sb.context[fn];
     if (typeof f !== 'function') throw new Error('Function not found: ' + fn);
-    return await f(...args);
+    let timer: NodeJS.Timeout | null = null;
+    try {
+      // Never let a slow or stuck source freeze the page (search, details, downloads).
+      const result = await Promise.race([
+        Promise.resolve().then(() => f(...args)),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error('The source took too long to answer.')), 45000);
+        }),
+      ]);
+      return result;
+    } catch (e: any) {
+      const msg = typeof e === 'string' ? e : (e?.message || String(e));
+      throw new Error(msg.replace(/^Error:\s*/i, ''));
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   listInstalled() {

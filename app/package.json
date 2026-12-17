@@ -1,6 +1,6 @@
 {
   "name": "vesper-player-desktop",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "Desktop Movie & Series Streaming and Download Application powered by Synthetiq-Modules",
   "main": "out/main/index.js",
   "build": {

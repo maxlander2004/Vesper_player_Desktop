@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
-import { extractEpisodes, extractStream, getActiveVideoModules } from '../lib/api';
+import { cleanErrorMessage, extractEpisodes, extractStream, getActiveVideoModules } from '../lib/api';
+import { isInWatchlist, toggleWatchlistList } from '../lib/watchlist';
 import { pickQuality } from '../lib/quality';
 import { mediaKindFrom } from '../lib/media';
 import { extractSubtitles } from '../../../shared/subtitles';
@@ -138,25 +139,46 @@ export default function Detail() {
   const currentGroup = seasonGroups.find((g) => g.season === selectedSeason) || seasonGroups[0] || null;
   const visibleEps = currentGroup?.episodes || [];
 
+  const showMessage = (text: string, ms = 6000) => {
+    setNotice(text);
+    setTimeout(() => setNotice((cur) => (cur === text ? '' : cur)), ms);
+  };
+
   const toggleWatchlist = () => {
     const cur = useStore.getState().watchlist || [];
-    const next = cur.includes(decoded) ? cur.filter((x: any) => x !== decoded) : [...cur, decoded];
+    const next = toggleWatchlistList(cur, {
+      id: decoded,
+      title: details?.title || details?.name || undefined,
+      image: details?.backdrop || details?.image || details?.poster || undefined,
+      type: isMovie ? 'movie' : 'series',
+      sourceModule: sourceModule || details?.sourceModule || undefined,
+    });
     setWatchlist(next);
     window.api.storage.setWatchlist(next);
   };
 
   const playMovie = async () => {
     if (!sourceModule) return;
-    const stream = await extractStream(sourceModule, decoded, lang);
-    useStore.getState().setPlayerState({ mediaId: decoded, type: 'movie', sourceModule, episodeHref: decoded, lang, stream, title: details?.title });
-    navigate('/player');
+    try {
+      const stream = await extractStream(sourceModule, decoded, lang);
+      if (!stream) { showMessage('This title has no playable stream in this source.'); return; }
+      useStore.getState().setPlayerState({ mediaId: decoded, type: 'movie', sourceModule, episodeHref: decoded, lang, stream, title: details?.title });
+      navigate('/player');
+    } catch (e: any) {
+      showMessage('Could not play this title: ' + cleanErrorMessage(e));
+    }
   };
 
   const playEpisode = async (ep: any) => {
     if (!sourceModule) return;
-    const stream = await extractStream(sourceModule, ep.href, lang);
-    useStore.getState().setPlayerState({ mediaId: decoded, type: 'series', sourceModule, episodeHref: ep.href, lang, stream, title: details?.title, episode: ep });
-    navigate('/player');
+    try {
+      const stream = await extractStream(sourceModule, ep.href, lang);
+      if (!stream) { showMessage('This episode has no playable stream in this source.'); return; }
+      useStore.getState().setPlayerState({ mediaId: decoded, type: 'series', sourceModule, episodeHref: ep.href, lang, stream, title: details?.title, episode: ep });
+      navigate('/player');
+    } catch (e: any) {
+      showMessage('Could not play this episode: ' + cleanErrorMessage(e));
+    }
   };
 
   const episodeTarget = (ep: any) => {
@@ -184,7 +206,8 @@ export default function Detail() {
         setPending(target);
       }
     } catch (e: any) {
-      alert('Could not get download link: ' + (e?.message || e));
+      const msg = cleanErrorMessage(e);
+      showMessage('Could not get a download link from this source. ' + msg, 8000);
     }
     setPreparing(false);
   };
@@ -268,7 +291,7 @@ export default function Detail() {
         const qLabel = resolved.qLabel;
         const url = resolved.url;
         const headers = resolved.headers;
-        if (!url) { alert('No download link found for this movie.'); console.error('stream', stream); return; }
+        if (!url) { showMessage('No download link found for this movie.'); console.error('stream', stream); return; }
         const added = await window.api.downloads.add({
           title: showTitle,
           episodeInfo: details?.year ? `Movie · ${details.year}` : 'Movie',
@@ -341,15 +364,14 @@ export default function Detail() {
       setNotice('These downloads are already downloaded or downloading. Check Downloads to manage them.');
       setTimeout(() => setNotice(''), 5000);
     } else {
-      setNotice('');
-      alert('Could not queue the download. Check the stream and try again.');
+      showMessage('Could not start the download. Check the stream and try again.');
     }
   };
 
   if (loading) return <div className="detail-loading"><div className="skeleton" style={{ height: 360, borderRadius: 0 }} /></div>;
   if (!details) return <div className="empty"><div className="empty-icon">🎬</div><h3>Not found</h3><p>This title is not in the active source.</p></div>;
 
-  const inWatchlist = watchlist.includes(decoded);
+  const inWatchlist = isInWatchlist(watchlist, decoded);
   const allSelected = visibleEps.length > 0 && visibleEps.every((e) => selectedEps.has(e.index));
   const selectedTotal = episodes.filter((_, i) => selectedEps.has(i)).length;
 

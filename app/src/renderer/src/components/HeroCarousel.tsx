@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store';
 import { mediaKindFrom } from '../lib/media';
+import { isInWatchlist, toggleWatchlistList } from '../lib/watchlist';
 
 export interface HeroSlide {
   href?: string;
@@ -53,7 +54,7 @@ export default function HeroCarousel({ items, mediaType = 'auto' }: Props) {
 
   const current = slides[Math.min(index, slides.length - 1)];
   const mediaId = String(current.href || current.id || '');
-  const saved = watchlist.includes(mediaId);
+  const saved = isInWatchlist(watchlist, mediaId);
   const art = current.image || current.backdrop || current.poster || '';
   const numericRating = Number(current.rating);
   const meta = [
@@ -68,7 +69,13 @@ export default function HeroCarousel({ items, mediaType = 'auto' }: Props) {
 
   const toggleSaved = () => {
     const cur = useStore.getState().watchlist || [];
-    const next = cur.includes(mediaId) ? cur.filter((x: any) => x !== mediaId) : [...cur, mediaId];
+    const next = toggleWatchlistList(cur, {
+      id: mediaId,
+      title: current.title,
+      image: art || undefined,
+      type: mediaType === 'auto' ? (mediaKindFrom(current) || 'series') : mediaType,
+      sourceModule: current.sourceModule,
+    });
     useStore.getState().setWatchlist(next);
     window.api.storage.setWatchlist(next);
   };

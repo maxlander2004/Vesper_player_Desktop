@@ -17,10 +17,10 @@ export const storage = {
   setWatchProgress(p: Record<string, any>) {
     store.set('watchProgress', p);
   },
-  getWatchlist(): string[] {
-    return (store.get('watchlist') as string[]) || [];
+  getWatchlist(): any[] {
+    return (store.get('watchlist') as any[]) || [];
   },
-  setWatchlist(list: string[]) {
+  setWatchlist(list: any[]) {
     store.set('watchlist', list);
   },
   getDownloadQueue(): any[] {

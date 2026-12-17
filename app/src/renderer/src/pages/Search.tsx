@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { searchAll } from '../lib/api';
+import { cleanErrorMessage, searchAll } from '../lib/api';
 import { mediaKindFrom } from '../lib/media';
 import { useStore } from '../store';
 
@@ -16,19 +16,31 @@ export default function Search() {
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
+  const [error, setError] = useState('');
+  const requestRef = useRef(0);
 
   const run = async (query: string = q) => {
     const text = query.trim();
     if (!text) return;
+    const requestId = ++requestRef.current;
     setLoading(true);
     setSearched(true);
-    const r = await searchAll(text, { allModules });
-    let filtered = r;
-    if (type === 'movie') filtered = filtered.filter((x: any) => mediaKindFrom(x) === 'movie');
-    if (type === 'series') filtered = filtered.filter((x: any) => mediaKindFrom(x) !== 'movie');
-    if (source !== 'all') filtered = filtered.filter((x: any) => x.sourceModule === source);
-    setItems(filtered);
-    setLoading(false);
+    setError('');
+    try {
+      const r = await searchAll(text, { allModules });
+      if (requestId !== requestRef.current) return;
+      let filtered = r;
+      if (type === 'movie') filtered = filtered.filter((x: any) => mediaKindFrom(x) === 'movie');
+      if (type === 'series') filtered = filtered.filter((x: any) => mediaKindFrom(x) !== 'movie');
+      if (source !== 'all') filtered = filtered.filter((x: any) => x.sourceModule === source);
+      setItems(filtered);
+    } catch (e: any) {
+      if (requestId !== requestRef.current) return;
+      setItems([]);
+      setError(cleanErrorMessage(e));
+    } finally {
+      if (requestId === requestRef.current) setLoading(false);
+    }
   };
 
   const submit = () => {
@@ -41,20 +53,23 @@ export default function Search() {
     }
   };
 
-  // Auto-fill and auto-search whenever an incoming ?q= arrives (e.g. Find Similar).
+  // Auto-fill the box when an incoming ?q= arrives (for example Find Similar).
   useEffect(() => {
     setQ(urlQ);
+  }, [urlQ]);
+
+  // Search again when the query, the source, or a filter changes.
+  useEffect(() => {
     if (urlQ.trim()) {
       void run(urlQ);
     } else {
+      requestRef.current += 1;
       setSearched(false);
       setItems([]);
+      setError('');
+      setLoading(false);
     }
-  }, [urlQ]);
-
-  useEffect(() => {
-    if (searched && q.trim()) void run(q);
-  }, [activeSourceId, allModules]);
+  }, [urlQ, activeSourceId, allModules, type, source]);
 
   const sources = Array.from(new Set(items.map((i) => i.sourceModule)));
 
@@ -88,7 +103,15 @@ export default function Search() {
         </select>
       </div>
       {loading && <div className="grid">{Array.from({ length: 8 }).map((_, i) => <div key={i} className="skeleton" style={{ height: 260 }} />)}</div>}
-      {!loading && searched && items.length > 0 && (
+      {!loading && searched && error && (
+        <div className="empty">
+          <div className="empty-icon">⚠️</div>
+          <h3>Search failed</h3>
+          <p>{error}</p>
+          <button className="btn primary" onClick={() => void run(q)}>Try Again</button>
+        </div>
+      )}
+      {!loading && searched && !error && items.length > 0 && (
         <div className="grid">
           {items.map((it) => (
             <div
@@ -109,7 +132,7 @@ export default function Search() {
           ))}
         </div>
       )}
-      {!loading && searched && items.length === 0 && (
+      {!loading && searched && !error && items.length === 0 && (
         <div className="empty">
           <div className="empty-icon">🔍</div>
           <h3>No results</h3>

@@ -18,7 +18,7 @@ export const useStore = create<any>((set, get) => ({
   },
   watchProgress: {},
   setWatchProgress: (p: any) => set({ watchProgress: p }),
-  watchlist: [] as string[],
+  watchlist: [] as any[],
   setWatchlist: (l: any) => set({ watchlist: l }),
   downloads: [] as any[],
   setDownloads: (q: any) => set({ downloads: q }),
