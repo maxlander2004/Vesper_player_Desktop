@@ -159,6 +159,7 @@ class DownloadManager {
     if (!it) return;
     if (it.status === 'completed' || it.status === 'cancelled') return;
     it.status = 'queued';
+    it.error = undefined;
     this.persist();
     this.emit();
     this.schedule();
@@ -248,6 +249,8 @@ class DownloadManager {
     const it = this.queue.find((d) => d.id === id);
     if (!it || it.status !== 'queued') return;
     it.status = 'downloading';
+    // Clear any old retry message as soon as the download runs again.
+    it.error = undefined;
     it.attempts = (it.attempts || 0) + 1;
     this.active.add(id);
     this.persist();
