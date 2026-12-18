@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { resolvePlayable } from '../lib/catalog';
+import { mediaKindFrom } from '../lib/media';
 
 const SORTS = [
   { label: 'Popular', value: 'POPULARITY_DESC' },
@@ -41,13 +42,13 @@ export default function Genre() {
     if (unavailable.has(key)) return;
     if (resolving.has(key)) return;
     if (item?.href && item?.sourceModule) {
-      navigate(`/detail/${item?.format === 'MOVIE' ? 'movie' : 'series'}/${encodeURIComponent(item.href)}`);
+      navigate(`/detail/${mediaKindFrom(item) === 'movie' ? 'movie' : 'series'}/${encodeURIComponent(item.href)}`);
       return;
     }
     setResolving((prev) => new Set(prev).add(key));
     const r = await resolvePlayable(item);
     setResolving((prev) => { const n = new Set(prev); n.delete(key); return n; });
-    if (r) navigate(`/detail/series/${encodeURIComponent(r.href)}`);
+    if (r) navigate(`/detail/${mediaKindFrom(item) === 'movie' ? 'movie' : 'series'}/${encodeURIComponent(r.href)}`);
     else { setUnavailable((prev) => new Set(prev).add(key)); showToast('Not available in your plugins'); }
   };
 

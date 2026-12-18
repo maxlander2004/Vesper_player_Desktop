@@ -493,7 +493,7 @@ export default function Detail() {
                   <div key={key} className="card" onClick={async () => {
                     if (it?.href && it?.sourceModule) { navigate(`/detail/${mediaKindFrom(it) || 'series'}/${encodeURIComponent(it.href)}`); return; }
                     const r = await resolvePlayable(it);
-                    if (r) navigate(`/detail/series/${encodeURIComponent(r.href)}`);
+                    if (r) navigate(`/detail/${mediaKindFrom(it) === 'movie' ? 'movie' : 'series'}/${encodeURIComponent(r.href)}`);
                     else { setNotice('Not available in your plugins'); setTimeout(() => setNotice(''), 3000); }
                   }}>
                     <div className="poster-wrap">
