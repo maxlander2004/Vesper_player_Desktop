@@ -11,6 +11,7 @@ import { moduleManager } from './moduleManager';
 import type { DownloadItem } from '../../shared/types';
 import { retryDelay } from '../../shared/retry';
 import { findBlockingDownload, findBlockingDownloadByTitle, qualityLabelFromHeight } from '../../shared/downloads';
+import { createWriteStreamSafe, safeUnlink, safeRename } from './fileUtils';
 
 const MAX_ATTEMPTS = 12;
 const STALL_TIMEOUT_MS = 30000;
@@ -288,7 +289,7 @@ class DownloadManager {
     const fp = path.join(destDir, it.filename);
     const pp = fp + '.part';
     // migrate a legacy partial file to the .part name
-    try { if (fs.existsSync(fp) && !fs.existsSync(pp)) fs.renameSync(fp, pp); } catch {}
+    try { if (fs.existsSync(fp) && !fs.existsSync(pp)) await safeRename(fp, pp); } catch {}
     try { if (fs.existsSync(pp)) it.downloadedBytes = fs.statSync(pp).size; } catch {}
 
     let lastBytes = it.downloadedBytes || 0;
@@ -360,7 +361,9 @@ class DownloadManager {
         throw new Error('The server returned a web page, not a video. The stream link may be expired.');
       }
 
-      const writer = fs.createWriteStream(pp, { flags: it.downloadedBytes > 0 ? 'a' : 'w' });
+      const writer = await createWriteStreamSafe(pp, { flags: it.downloadedBytes > 0 ? 'a' : 'w' });
+      // Keep write errors from becoming uncaught exceptions.
+      writer.on('error', () => {});
       const downloadStart = Date.now();
       let lastEmit = 0;
       let chunk: Uint8Array | null = first.value;
@@ -419,8 +422,7 @@ class DownloadManager {
       // Atomically promote the single completed .part file to the final video file.
       try {
         if (fs.existsSync(pp)) {
-          if (fs.existsSync(fp)) fs.unlinkSync(fp);
-          fs.renameSync(pp, fp);
+          await safeRename(pp, fp);
         }
       } catch {}
       await this.complete(it, fp);
@@ -509,7 +511,7 @@ class DownloadManager {
   }
 
   // Rename the file and its quality tag when the real quality is different from the requested label.
-  private renameForQuality(it: DownloadItem, fp: string, label: string): string {
+  private async renameForQuality(it: DownloadItem, fp: string, label: string): Promise<string> {
     if (!label || label === it.quality) return fp;
     const oldLabel = it.quality;
     it.quality = label;
@@ -519,8 +521,7 @@ class DownloadManager {
       const nextPath = path.join(it.destination, nextName);
       try {
         if (nextPath !== fp && fs.existsSync(fp)) {
-          if (fs.existsSync(nextPath)) fs.unlinkSync(nextPath);
-          fs.renameSync(fp, nextPath);
+          await safeRename(fp, nextPath);
           fp = nextPath;
         }
         it.filename = nextName;
@@ -539,7 +540,7 @@ class DownloadManager {
       const height = await probeVideoHeight(ffmpeg, fp);
       const label = height ? qualityLabelFromHeight(height) : null;
       if (!label) return fp;
-      return this.renameForQuality(it, fp, label);
+      return await this.renameForQuality(it, fp, label);
     } catch {
       return fp;
     }
@@ -670,12 +671,12 @@ class DownloadManager {
     }
     try {
       if (!fs.existsSync(pp)) throw new Error('The video file was not created.');
-      if (fs.existsSync(fp)) fs.unlinkSync(fp);
-      fs.renameSync(pp, fp);
+      await safeUnlink(fp).catch(() => {});
+      await safeRename(pp, fp);
     } catch (e: any) {
       throw new Error(`Could not save the video file: ${e?.message || e}`);
     }
-    if (selectedQuality) fp = this.renameForQuality(it, fp, selectedQuality);
+    if (selectedQuality) fp = await this.renameForQuality(it, fp, selectedQuality);
     return fp;
   }
 

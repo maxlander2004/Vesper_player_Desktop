@@ -163,6 +163,7 @@ export interface Settings {
   hardwareAcceleration: boolean;
   launchToTray: boolean;
   shortcuts: Record<string, string>;
+  showAdultTitles: boolean;
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -187,4 +188,5 @@ export const DEFAULT_SETTINGS: Settings = {
   hardwareAcceleration: true,
   launchToTray: false,
   shortcuts: {},
+  showAdultTitles: true,
 };

@@ -1,10 +1,13 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { discoveryHomeAll } from '../lib/api';
 import { displayMediaTitle, episodeNumberFrom, initialsFor, mediaKindFrom } from '../lib/media';
 import { useStore } from '../store';
+import { resolvePlayable } from '../lib/catalog';
 import HeroCarousel from '../components/HeroCarousel';
 import ModuleSwitcher from '../components/ModuleSwitcher';
+
+const GENRES = ['Action', 'Adventure', 'Sci-Fi', 'Horror', 'Fantasy', 'Comedy', 'Romance', 'Mystery', 'Drama', 'Supernatural', 'Psychological', 'Slice of Life', 'Sports', 'Mecha', 'Thriller'];
 
 export default function Home() {
   const navigate = useNavigate();
@@ -12,6 +15,45 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const activeSourceId = useStore((s) => s.activeSourceId);
   const watchProgress = useStore((s) => s.watchProgress);
+  const [toast, setToast] = useState('');
+  const [resolving, setResolving] = useState<Set<string>>(new Set());
+  const [unavailable, setUnavailable] = useState<Set<string>>(new Set());
+
+  // genre rows lazy loading
+  const [genreRows, setGenreRows] = useState<{ genre: string; items: any[] }[]>([]);
+  const [genreLoading, setGenreLoading] = useState(false);
+  const [loadedGenres, setLoadedGenres] = useState(0);
+  const [genreDone, setGenreDone] = useState(false);
+  const sentinelRef = useRef<HTMLDivElement | null>(null);
+
+  const showToast = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 3000); };
+
+  const loadGenreBatch = async (start: number) => {
+    const batch = GENRES.slice(start, start + 4);
+    if (batch.length === 0) { setGenreDone(true); return; }
+    setGenreLoading(true);
+    try {
+      const res = await window.api.catalog.genreRows(batch);
+      if (Array.isArray(res)) setGenreRows((prev) => [...prev, ...res]);
+    } catch (e) { console.error(e); }
+    setGenreLoading(false);
+    setLoadedGenres(start + batch.length);
+    if (start + batch.length >= GENRES.length) setGenreDone(true);
+  };
+
+  useEffect(() => { loadGenreBatch(0); }, []);
+
+  useEffect(() => {
+    const el = sentinelRef.current;
+    if (!el) return;
+    const obs = new IntersectionObserver((entries) => {
+      if (entries[0]?.isIntersecting && !genreLoading && !genreDone) {
+        loadGenreBatch(loadedGenres);
+      }
+    }, { rootMargin: '300px' });
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [genreLoading, genreDone, loadedGenres]);
 
   useEffect(() => {
     let cancelled = false;
@@ -23,7 +65,27 @@ export default function Home() {
           ...sec,
           items: (sec.items || []).map((item: any) => ({ ...item, sourceModule: item.sourceModule || sec.sourceModule })),
         }));
-        if (!cancelled) setSections(normalized);
+        const canon = (t: any) => String(t || '').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/shows?|movies?|series|films?/g, '');
+        const seen = new Set<string>();
+        const deduped: any[] = [];
+        for (const sec of normalized) {
+          const key = canon(sec.title);
+          if (!key) { deduped.push(sec); continue; }
+          if (seen.has(key)) continue;
+          seen.add(key);
+          deduped.push(sec);
+        }
+        // Top 10 today from catalog if no plugin top10 row
+        const hasTop10 = deduped.some((s) => s.style === 'top10');
+        if (!hasTop10) {
+          try {
+            const items = await window.api.catalog.top('TRENDING_DESC', 1);
+            if (Array.isArray(items) && items.length > 0) {
+              deduped.unshift({ id: 'catalog-top10', title: 'Top 10 Today', style: 'top10', items, sourceModule: undefined });
+            }
+          } catch {}
+        }
+        if (!cancelled) setSections(deduped);
       } catch (e) {
         console.error(e);
         if (!cancelled) setSections([]);
@@ -33,22 +95,33 @@ export default function Home() {
     return () => { cancelled = true; };
   }, [activeSourceId]);
 
+  const handleCardClick = async (item: any) => {
+    const key = String(item?.anilistId || item?.malId || item?.href || item?.id || item?.title);
+    if (item?.href && item?.sourceModule) {
+      navigate(`/detail/${mediaKindFrom(item) || 'series'}/${encodeURIComponent(item.href)}`);
+      return;
+    }
+    if (unavailable.has(key)) return;
+    if (resolving.has(key)) return;
+    setResolving((prev) => new Set(prev).add(key));
+    const r = await resolvePlayable(item);
+    setResolving((prev) => { const n = new Set(prev); n.delete(key); return n; });
+    if (r) {
+      navigate(`/detail/${mediaKindFrom(item) === 'movie' ? 'movie' : 'series'}/${encodeURIComponent(r.href)}`);
+    } else {
+      setUnavailable((prev) => new Set(prev).add(key));
+      showToast('Not available in your plugins');
+    }
+  };
+
   const heroItems: any[] = [];
   sections.filter((sec) => sec.style === 'hero').forEach((sec) => {
-    (sec.items || []).forEach((it: any) => heroItems.push({
-      ...it,
-      sourceModule: sec.sourceModule,
-      image: it.image || it.backdrop || it.poster,
-    }));
+    (sec.items || []).forEach((it: any) => heroItems.push({ ...it, sourceModule: sec.sourceModule, image: it.image || it.backdrop || it.poster }));
   });
   if (heroItems.length === 0) {
     for (const sec of sections) {
       for (const it of (sec.items || []).slice(0, 3)) {
-        heroItems.push({
-          ...it,
-          sourceModule: sec.sourceModule,
-          image: it.image || it.backdrop || it.poster,
-        });
+        heroItems.push({ ...it, sourceModule: sec.sourceModule, image: it.image || it.backdrop || it.poster });
         if (heroItems.length >= 6) break;
       }
       if (heroItems.length >= 6) break;
@@ -70,9 +143,36 @@ export default function Home() {
     const prev = latestByMedia.get(key);
     if (!prev || (p.updatedAt || 0) > (prev.updatedAt || 0)) latestByMedia.set(key, p);
   });
-  const continueItems = Array.from(latestByMedia.values())
-    .sort((a: any, b: any) => (b.updatedAt || 0) - (a.updatedAt || 0))
-    .slice(0, 12);
+  const continueItems = Array.from(latestByMedia.values()).sort((a: any, b: any) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 12);
+
+  const cardKey = (item: any, i: number) => String(item?.anilistId || item?.malId || item?.href || item?.id || item?.title || i);
+
+  const renderCard = (item: any, i: number, top10 = false) => {
+    const key = cardKey(item, i);
+    const isCat = !(item?.href && item?.sourceModule);
+    const greyed = unavailable.has(key);
+    const loadingCard = resolving.has(key);
+    return (
+      <div
+        key={key}
+        className={'card' + (greyed ? ' unavailable' : '')}
+        style={greyed ? { opacity: 0.45, filter: 'grayscale(1)' } : undefined}
+        onClick={() => handleCardClick(item)}
+      >
+        <div className="poster-wrap">
+          {item.image || item.backdrop || item.poster
+            ? <img src={item.image || item.backdrop || item.poster} alt={item.title} loading="lazy" />
+            : <div className="poster-fallback">{item.title}</div>}
+          {top10 && <span style={{ position: 'absolute', bottom: 6, left: 6, fontSize: 30, fontWeight: 900, color: '#fff', textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>{i + 1}</span>}
+          {item.sourceModule && <span className="source-tag">{item.sourceModule}</span>}
+          {loadingCard && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.45)', color: '#fff', fontSize: 12, fontWeight: 600 }}>Finding it in your plugins…</div>}
+        </div>
+        <div className="meta">
+          <div className="title">{item.title}</div>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="home-page">
@@ -114,15 +214,9 @@ export default function Home() {
                   const pct = p.duration > 0 ? Math.max(0, Math.min(100, (p.position / p.duration) * 100)) : 0;
                   const kind = isSeries ? 'series' : 'movie';
                   return (
-                    <div
-                      key={`${p.mediaId}::${p.episodeId || ''}`}
-                      className="cw-card"
-                      onClick={() => navigate(`/detail/${kind}/${encodeURIComponent(p.mediaId)}`)}
-                    >
+                    <div key={`${p.mediaId}::${p.episodeId || ''}`} className="cw-card" onClick={() => navigate(`/detail/${kind}/${encodeURIComponent(p.mediaId)}`)}>
                       <div className="cw-thumb">
-                        {art
-                          ? <img src={art} alt={title} loading="lazy" />
-                          : <div className="cw-fallback">{initialsFor(title)}</div>}
+                        {art ? <img src={art} alt={title} loading="lazy" /> : <div className="cw-fallback">{initialsFor(title)}</div>}
                         <div className="cw-shade" />
                         <div className="cw-play" aria-hidden="true">▶</div>
                         <div className="cw-progress"><div style={{ width: `${pct}%` }} /></div>
@@ -135,34 +229,60 @@ export default function Home() {
             </div>
           )}
 
+          {/* sticky genre chips */}
+          <div style={{ position: 'sticky', top: 8, zIndex: 30, display: 'flex', gap: 8, flexWrap: 'wrap', padding: '8px 0', background: 'var(--bg)', marginBottom: 12 }}>
+            {GENRES.map((g) => (
+              <button key={g} className="genre-chip" onClick={() => {
+                const el = document.getElementById(`genre-row-${g}`);
+                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                else navigate(`/genre/${encodeURIComponent(g)}`);
+              }}>{g}</button>
+            ))}
+          </div>
+
           {sections.filter((sec) => sec.style !== 'hero' && (sec.items || []).length > 0).map((sec) => (
             <div key={sec.id + sec.sourceModule} className="row">
               <div className="row-header">
                 <span className="row-title">{sec.title}</span>
+                {sec.viewAll?.mode === 'feed' && (
+                  <button className="btn small ghost" onClick={() => navigate(`/feed/${sec.sourceModule}/${sec.viewAll.feedId}`)}>See all</button>
+                )}
               </div>
-              <div className="row-track">
-                {(sec.items || []).map((item: any, i: number) => (
-                  <div
-                    key={`${item.href || item.id || item.title}-${i}`}
-                    className="card"
-                    onClick={() => navigate(`/detail/${mediaKindFrom(item) || 'series'}/${encodeURIComponent(item.href || item.id)}`)}
-                  >
-                    <div className="poster-wrap">
-                      {item.image || item.backdrop || item.poster
-                        ? <img src={item.image || item.backdrop || item.poster} alt={item.title} loading="lazy" />
-                        : <div className="poster-fallback">{item.title}</div>}
-                      {item.sourceModule && <span className="source-tag">{item.sourceModule}</span>}
-                    </div>
-                    <div className="meta">
-                      <div className="title">{item.title}</div>
-                    </div>
-                  </div>
-                ))}
+              <div className={'row-track' + (sec.style === 'top10' ? ' top10-track' : '')}>
+                {(sec.items || []).map((item: any, i: number) => renderCard(item, i, sec.style === 'top10'))}
               </div>
             </div>
           ))}
 
-          {sections.length === 0 && (
+          {/* genre rows */}
+          <div style={{ marginTop: 8 }}>
+            {genreRows.map((gr) => (
+              <div key={gr.genre} id={`genre-row-${gr.genre}`} className="row">
+                <div className="row-header">
+                  <span className="row-title">{gr.genre}</span>
+                  <button className="btn small ghost" onClick={() => navigate(`/genre/${encodeURIComponent(gr.genre)}`)}>See all</button>
+                </div>
+                <div className="row-track">
+                  {(gr.items || []).map((item: any, i: number) => renderCard(item, i))}
+                </div>
+              </div>
+            ))}
+            {!genreDone && (
+              <div ref={sentinelRef} style={{ height: 40 }} />
+            )}
+            {genreLoading && (
+              <div className="row">
+                <div className="skeleton" style={{ height: 22, width: 160, marginBottom: 16 }} />
+                <div className="row-track">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className="skeleton" style={{ flex: '0 0 156px', aspectRatio: '2 / 3' }} />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {sections.length === 0 && genreRows.length === 0 && !genreLoading && (
             <div className="empty">
               <div className="empty-icon">🎬</div>
               <h3>No content yet</h3>
@@ -171,6 +291,10 @@ export default function Home() {
             </div>
           )}
         </div>
+      )}
+
+      {toast && (
+        <div style={{ position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)', background: 'var(--surface-2)', border: '1px solid var(--border)', padding: '10px 16px', borderRadius: 12, zIndex: 100, color: '#fff' }}>{toast}</div>
       )}
     </div>
   );

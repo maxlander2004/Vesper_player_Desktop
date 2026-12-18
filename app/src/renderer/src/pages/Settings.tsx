@@ -100,6 +100,18 @@ export default function Settings() {
       </div>
 
       <div className="settings-section">
+        <h3>Content</h3>
+        <div className="settings-row">
+          <span>Show adult-rated titles</span>
+          <div className={'toggle' + (local.showAdultTitles ? ' on' : '')} onClick={() => {
+            const next = !local.showAdultTitles;
+            update({ showAdultTitles: next });
+            try { window.api.catalog.clearCache(); } catch {}
+          }} />
+        </div>
+      </div>
+
+      <div className="settings-section">
         <h3>Playback & Quality</h3>
         <div className="settings-row">
           <span>Default streaming quality</span>

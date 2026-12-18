@@ -80,6 +80,7 @@ export default function Player() {
         episodeId: state.episodeHref,
         sourceModule: state.sourceModule,
         title: state.title,
+        image: state.image,
         episodeNumber: state.episode?.number,
       };
       useStore.getState().setWatchProgress(wp);
@@ -212,6 +213,7 @@ export default function Player() {
           lang: state.lang || 'sub',
           stream: nextStream,
           title: state.title,
+          image: state.image,
           episode: next,
         });
       } catch (e: any) {

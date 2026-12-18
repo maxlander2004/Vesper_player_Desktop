@@ -50,6 +50,13 @@ const api = {
   onDownloadsUpdate: (cb: (q: any) => void) => {
     ipcRenderer.on('downloads:update', (_e, q) => cb(q));
   },
+  catalog: {
+    genreRows: (genres: string[]) => ipcRenderer.invoke('catalog:genreRows', genres),
+    genrePage: (genre: string, page: number, sort: string) => ipcRenderer.invoke('catalog:genrePage', genre, page, sort),
+    top: (sort: string, page?: number) => ipcRenderer.invoke('catalog:top', sort, page),
+    similar: (ref: any) => ipcRenderer.invoke('catalog:similar', ref),
+    clearCache: () => ipcRenderer.invoke('catalog:clearCache'),
+  },
   updates: {
     check: () => ipcRenderer.invoke('updates:check'),
     download: () => ipcRenderer.invoke('updates:download'),

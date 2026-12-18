@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { writeFileSafe, safeUnlink, safeRename } from './fileUtils';
 import { spawn } from 'node:child_process';
 import { subtitleLanguage, type SubtitleSource } from '../../shared/subtitles';
 
@@ -112,7 +113,7 @@ export async function downloadSubtitleFiles(opts: {
       usedLabels.push(label);
 
       const dest = path.join(dir, `${base}.${label}.srt`);
-      fs.writeFileSync(dest, text + '\n', 'utf8');
+      await writeFileSafe(dest, text + '\n', 'utf8');
       files.push({ path: dest, label, code: lang.code });
     } catch (e: any) {
       errors.push(String(e?.message || e));
@@ -131,7 +132,7 @@ export async function embedSubtitlesInVideo(opts: {
   const { ffmpegPath, videoPath, files, signal } = opts;
   if (files.length === 0) return;
   const tmp = videoPath + '.subembed.mp4';
-  try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+  await safeUnlink(tmp).catch(() => {});
 
   const args: string[] = ['-y', '-hide_banner', '-loglevel', 'error', '-i', videoPath];
   for (const file of files) args.push('-i', file.path);
@@ -168,10 +169,10 @@ export async function embedSubtitlesInVideo(opts: {
 
   try {
     if (!fs.existsSync(tmp) || fs.statSync(tmp).size === 0) throw new Error('The subtitled video file was not created.');
-    if (fs.existsSync(videoPath)) fs.unlinkSync(videoPath);
-    fs.renameSync(tmp, videoPath);
+    await safeUnlink(videoPath).catch(() => {});
+    await safeRename(tmp, videoPath);
   } catch (e: any) {
-    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    await safeUnlink(tmp).catch(() => {});
     throw new Error(`Could not save the subtitled video: ${e?.message || e}`);
   }
 }

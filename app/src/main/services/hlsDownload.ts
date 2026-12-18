@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createWriteStreamSafe, safeUnlink, safeRename } from './fileUtils';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 // mux.js has no type declarations. It converts MPEG-TS segments to MP4 without a native demuxer.
@@ -310,8 +311,8 @@ async function downloadPlaylist(
   onBytes: (n: number) => void,
   onSegment?: (duration: number) => void,
 ): Promise<number> {
-  try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch {}
-  const stream = fs.createWriteStream(destPath, { flags: 'w' });
+  await safeUnlink(destPath);
+  const stream = await createWriteStreamSafe(destPath, { flags: 'w' });
   const keyCache = new Map<string, Buffer>();
   let written = 0;
   try {
@@ -379,13 +380,13 @@ async function downloadPlaylist(
     return written;
   } catch (e) {
     try { stream.destroy(); } catch {}
-    try { if (fs.existsSync(destPath)) fs.unlinkSync(destPath); } catch {}
+    await safeUnlink(destPath).catch(() => {});
     throw e;
   }
 }
 
 async function remuxLocal(ffmpeg: string, videoPath: string, audioPath: string | null, isFmp4: boolean, outputPath: string, signal: AbortSignal): Promise<void> {
-  try { if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath); } catch {}
+  await safeUnlink(outputPath).catch(() => {});
   const args: string[] = ['-y', '-hide_banner', '-loglevel', 'error', '-i', videoPath];
   if (audioPath) {
     args.push('-i', audioPath, '-map', '0:v:0?', '-map', '1:a:0?');
@@ -512,8 +513,8 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
 
     if (!ffmpegPath) {
       if (!audioPlaylist) {
-        if (fs.existsSync(outputPath)) fs.unlinkSync(outputPath);
-        fs.renameSync(videoPath, outputPath);
+        await safeUnlink(outputPath).catch(() => {});
+        await safeRename(videoPath, outputPath);
       } else {
         throw new Error('The video converter is missing from this build. Please install the latest version.');
       }
@@ -524,7 +525,7 @@ export async function downloadHlsStream(opts: HlsDownloadOptions): Promise<HlsPr
     return { downloadedBytes: downloaded, totalBytes: estimate, speedMBps: 0, eta: 0, segmentsDone: segmentsTotal, segmentsTotal, quality: selectedQuality };
   } finally {
     for (const p of [videoPath, audioPath].filter(Boolean) as string[]) {
-      try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch {}
+      await safeUnlink(p).catch(() => {});
     }
   }
 }

@@ -5,7 +5,16 @@ import { moduleManager } from './services/moduleManager';
 import { downloadManager } from './services/downloadManager';
 import { probeStreamSize } from './services/hlsDownload';
 import { storage } from './services/storage';
+import * as catalog from './services/catalog';
 import { setUpdateWindow, checkForUpdates, downloadUpdate, installUpdate, getUpdateStatus } from './services/updater';
+
+// Prevent a single file or network error from crashing the whole app.
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception in main process:', err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection in main process:', reason);
+});
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -101,6 +110,13 @@ ipcMain.handle('dialog:selectDir', async () => {
 });
 ipcMain.handle('shell:openPath', (_e, p) => shell.openPath(p));
 ipcMain.handle('shell:showItem', (_e, p) => { shell.showItemInFolder(p); return true; });
+
+// Catalog (AniList / Jikan)
+ipcMain.handle('catalog:genreRows', async (_e, genres: string[]) => catalog.genreRows(Array.isArray(genres) ? genres : []));
+ipcMain.handle('catalog:genrePage', async (_e, genre: string, page: number, sort: string) => catalog.genrePage(String(genre || ''), Number(page) || 1, String(sort || 'POPULARITY_DESC')));
+ipcMain.handle('catalog:top', async (_e, sort: string, page: number) => catalog.top(String(sort || 'TRENDING_DESC'), Number(page) || 1));
+ipcMain.handle('catalog:similar', async (_e, ref: any) => catalog.similar(ref || {}));
+ipcMain.handle('catalog:clearCache', () => { catalog.clearCatalogCache(); return true; });
 
 // Modules
 ipcMain.handle('modules:fetchRepo', async (_e, url) => moduleManager.fetchRepository(url));

@@ -7,6 +7,11 @@ export function qualityRank(q: string): number {
 
 export function pickQuality(available: any[], preferred: string, fallback: 'closest' | 'lowest' | 'cancel' = 'closest'): any | null {
   if (!available || available.length === 0) return null;
+  // Auto: start from the lowest quality and move upward.
+  if (preferred === 'Auto') {
+    const sorted = [...available].sort((a, b) => qualityRank(a.label) - qualityRank(b.label));
+    return sorted[0] || null;
+  }
   const exact = available.find((q) => q.label === preferred);
   if (exact) return exact;
   if (fallback === 'cancel') return null;

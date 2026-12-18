@@ -13,7 +13,6 @@ export default function Library() {
   const attemptedRef = useRef<Set<string>>(new Set());
   const entries = normalizeWatchlist(watchlist);
 
-  // Old watchlists saved only the id. Load the title and poster for them once.
   useEffect(() => {
     let cancelled = false;
     const missing = entries.filter((e) => !e.title || !e.image);
@@ -54,11 +53,15 @@ export default function Library() {
     return () => { cancelled = true; };
   }, [watchlist]);
 
+  const progressEntries = Object.values(watchProgress || {})
+    .filter((p: any) => p && (p.position > 0 || p.completed))
+    .sort((a: any, b: any) => (b.updatedAt || 0) - (a.updatedAt || 0));
+
   return (
     <div>
       <div className="tabs">
-        <button className={'tab' + (tab === 'watchlist' ? ' active' : '')} onClick={() => setTab('watchlist')}>Watchlist</button>
-        <button className={'tab' + (tab === 'history' ? ' active' : '')} onClick={() => setTab('history')}>History</button>
+        <button className={'tab' + (tab === 'watchlist' ? ' active' : '')} onClick={() => setTab('watchlist')}>Watchlist ({entries.length})</button>
+        <button className={'tab' + (tab === 'history' ? ' active' : '')} onClick={() => setTab('history')}>History ({progressEntries.length})</button>
       </div>
       {tab === 'watchlist' && (
         <div>
@@ -84,27 +87,32 @@ export default function Library() {
       )}
       {tab === 'history' && (
         <div>
-          {Object.keys(watchProgress).length === 0 && <div className="empty"><div className="empty-icon">🕘</div><h3>No history</h3><p>Start watching to see your history here.</p></div>}
-          {Object.keys(watchProgress).length > 0 && (
-            <div className="list-card" style={{ padding: 6 }}>
-              <table className="table">
-                <thead><tr><th>Title</th><th>Progress</th><th>Updated</th></tr></thead>
-                <tbody>
-                  {Object.values(watchProgress).map((p: any) => {
-                    const epNum = episodeNumberFrom(p);
-                    const title = displayMediaTitle(p.mediaId, p.title);
-                    return (
-                      <tr key={p.mediaId + (p.episodeId || '')}>
-                        <td>{title}{p.mediaType !== 'movie' && epNum != null ? ` - Episode ${epNum}` : ''}</td>
-                        <td>{Math.round((p.position / (p.duration || 1)) * 100)}%</td>
-                        <td>{new Date(p.updatedAt).toLocaleString()}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
+          {progressEntries.length === 0 && <div className="empty"><div className="empty-icon">🕘</div><h3>No history</h3><p>Start watching to see your history here.</p></div>}
+          <div className="grid">
+            {progressEntries.map((p: any) => {
+              const epNum = episodeNumberFrom(p);
+              const title = displayMediaTitle(p.mediaId, p.title);
+              const caption = p.mediaType !== 'movie' && epNum != null ? `${title} - Episode ${epNum}` : title;
+              const pct = p.duration > 0 ? Math.max(0, Math.min(100, (p.position / p.duration) * 100)) : 0;
+              const kind = p.mediaType === 'movie' ? 'movie' : 'series';
+              return (
+                <div key={p.mediaId + (p.episodeId || '')} className="card" onClick={() => navigate(`/detail/${kind}/${encodeURIComponent(p.mediaId)}`)}>
+                  <div className="poster-wrap" style={{ position: 'relative' }}>
+                    {p.image
+                      ? <img src={p.image} alt={title} loading="lazy" />
+                      : <div className="poster-fallback">{initialsFor(title)}</div>}
+                    <div style={{ position: 'absolute', left: 0, right: 0, bottom: 0, height: 4, background: 'rgba(255,255,255,0.25)' }}>
+                      <div style={{ height: '100%', width: `${pct}%`, background: 'var(--accent)' }} />
+                    </div>
+                  </div>
+                  <div className="meta">
+                    <div className="title">{caption}</div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{Math.round(pct)}% watched</div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

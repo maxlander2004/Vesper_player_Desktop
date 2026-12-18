@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Routes, Route, NavLink, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import Home from './pages/Home';
+import Genre from './pages/Genre';
+import Feed from './pages/Feed';
 import Movies from './pages/Movies';
 import Series from './pages/Series';
 import Search from './pages/Search';
@@ -139,6 +141,8 @@ export default function App() {
             <Route path="/downloads" element={<Downloads />} />
             <Route path="/modules" element={<Modules />} />
             <Route path="/settings" element={<Settings />} />
+            <Route path="/genre/:name" element={<Genre />} />
+            <Route path="/feed/:moduleId/:feedId" element={<Feed />} />
             <Route path="/detail/:type/:id" element={<Detail />} />
             <Route path="/player" element={<Player />} />
             <Route path="*" element={<Navigate to="/" replace />} />

@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import vm from 'node:vm';
 import AdmZip from 'adm-zip';
 import { storage } from './storage';
+import { writeFileSafe } from './fileUtils';
 import type { ModuleInfo, RepositoryInfo } from '../../shared/types';
 
 function toRawBase(repoUrl: string): string {
@@ -123,7 +124,7 @@ class ModuleManager {
     const dir = path.join(modulesDir(), moduleId, m.version);
     fs.mkdirSync(dir, { recursive: true });
     const zipPath = path.join(dir, fname || 'module.zip');
-    fs.writeFileSync(zipPath, buf);
+    await writeFileSafe(zipPath, buf);
     const zip = new AdmZip(zipPath);
     zip.extractAllTo(dir, true);
 

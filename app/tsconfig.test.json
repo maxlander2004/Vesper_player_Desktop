@@ -8,11 +8,17 @@
     "strict": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "types": [
+      "node"
+    ]
   },
   "include": [
     "tests/**/*.ts",
     "src/shared/retry.ts",
-    "src/renderer/src/lib/playback.ts"
+    "src/shared/catalog.ts",
+    "src/renderer/src/lib/playback.ts",
+    "src/main/services/storage.ts",
+    "src/main/services/catalog.ts"
   ]
 }

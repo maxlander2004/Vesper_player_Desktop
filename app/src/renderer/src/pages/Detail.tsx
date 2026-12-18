@@ -4,6 +4,7 @@ import { cleanErrorMessage, extractEpisodes, extractStream, getActiveVideoModule
 import { isInWatchlist, toggleWatchlistList } from '../lib/watchlist';
 import { pickQuality } from '../lib/quality';
 import { mediaKindFrom } from '../lib/media';
+import { resolvePlayable } from '../lib/catalog';
 import { extractSubtitles } from '../../../shared/subtitles';
 import { findBlockingDownloadAny } from '../../../shared/downloads';
 import {
@@ -64,6 +65,23 @@ export default function Detail() {
 
   // Resolve the source module by trying the active video modules in order.
   const [sourceModule, setSourceModule] = useState<string>('');
+  const [similarItems, setSimilarItems] = useState<any[]>([]);
+  const [similarLoading, setSimilarLoading] = useState(false);
+
+  useEffect(() => {
+    if (!details) return;
+    let cancelled = false;
+    (async () => {
+      setSimilarLoading(true);
+      try {
+        const ref = { anilistId: details.anilistId, malId: details.malId, title: details.title || details.name };
+        const res = await window.api.catalog.similar(ref);
+        if (!cancelled) setSimilarItems(Array.isArray(res) ? res : []);
+      } catch (e) { console.error(e); }
+      if (!cancelled) setSimilarLoading(false);
+    })();
+    return () => { cancelled = true; };
+  }, [details?.anilistId, details?.malId, details?.title]);
 
   useEffect(() => {
     let cancelled = false;
@@ -162,7 +180,7 @@ export default function Detail() {
     try {
       const stream = await extractStream(sourceModule, decoded, lang);
       if (!stream) { showMessage('This title has no playable stream in this source.'); return; }
-      useStore.getState().setPlayerState({ mediaId: decoded, type: 'movie', sourceModule, episodeHref: decoded, lang, stream, title: details?.title });
+      useStore.getState().setPlayerState({ mediaId: decoded, type: 'movie', sourceModule, episodeHref: decoded, lang, stream, title: details?.title, image: details?.backdrop || details?.image || details?.poster });
       navigate('/player');
     } catch (e: any) {
       showMessage('Could not play this title: ' + cleanErrorMessage(e));
@@ -174,7 +192,7 @@ export default function Detail() {
     try {
       const stream = await extractStream(sourceModule, ep.href, lang);
       if (!stream) { showMessage('This episode has no playable stream in this source.'); return; }
-      useStore.getState().setPlayerState({ mediaId: decoded, type: 'series', sourceModule, episodeHref: ep.href, lang, stream, title: details?.title, episode: ep });
+      useStore.getState().setPlayerState({ mediaId: decoded, type: 'series', sourceModule, episodeHref: ep.href, lang, stream, title: details?.title, episode: ep, image: details?.backdrop || details?.image || details?.poster });
       navigate('/player');
     } catch (e: any) {
       showMessage('Could not play this episode: ' + cleanErrorMessage(e));
@@ -390,11 +408,11 @@ export default function Detail() {
   const genreList: string[] = rawTags
     .map((g: any) => (typeof g === 'string' ? g : g?.name))
     .filter((g: any) => typeof g === 'string' && g.trim().length > 0);
-  const findSimilar = (query?: string) => {
-    const genreQuery = genreList.slice(0, 2).join(' ');
-    const finalQuery = (query || genreQuery || title || '').trim();
-    navigate(`/search?q=${encodeURIComponent(finalQuery)}`);
+  const moreLikeRef = React.useRef<HTMLDivElement | null>(null);
+  const findSimilar = () => {
+    if (moreLikeRef.current) moreLikeRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
+  const openGenre = (g: string) => navigate(`/genre/${encodeURIComponent(g)}`);
   const meta = [
     details.year,
     details.status,
@@ -453,12 +471,44 @@ export default function Detail() {
         {genreList.length > 0 && (
           <div className="genre-chips">
             {genreList.map((g) => (
-              <button key={g} className="genre-chip" onClick={() => findSimilar(g)} title={`Find ${g}`}>{g}</button>
+              <button key={g} className="genre-chip" onClick={() => openGenre(g)} title={`Browse ${g}`}>{g}</button>
             ))}
           </div>
         )}
 
         {notice && <div className="detail-notice">{notice}</div>}
+
+        <div ref={moreLikeRef} style={{ marginTop: 8 }}>
+          <h2 style={{ fontSize: 20, fontWeight: 700, margin: '0 0 14px' }}>More like this</h2>
+          {similarLoading && (
+            <div className="row-track">
+              {Array.from({ length: 6 }).map((_, i) => <div key={i} className="skeleton" style={{ flex: '0 0 156px', aspectRatio: '2 / 3' }} />)}
+            </div>
+          )}
+          {!similarLoading && similarItems.length > 0 && (
+            <div className="row-track">
+              {similarItems.map((it, i) => {
+                const key = String(it?.anilistId || it?.malId || it?.title || i);
+                return (
+                  <div key={key} className="card" onClick={async () => {
+                    if (it?.href && it?.sourceModule) { navigate(`/detail/${mediaKindFrom(it) || 'series'}/${encodeURIComponent(it.href)}`); return; }
+                    const r = await resolvePlayable(it);
+                    if (r) navigate(`/detail/series/${encodeURIComponent(r.href)}`);
+                    else { setNotice('Not available in your plugins'); setTimeout(() => setNotice(''), 3000); }
+                  }}>
+                    <div className="poster-wrap">
+                      {it.image ? <img src={it.image} alt={it.title} loading="lazy" /> : <div className="poster-fallback">{it.title}</div>}
+                    </div>
+                    <div className="meta"><div className="title">{it.title}</div></div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {!similarLoading && similarItems.length === 0 && (
+            <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>No similar titles found.</div>
+          )}
+        </div>
 
         {!isMovie && (
           <div>
