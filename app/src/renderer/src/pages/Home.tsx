@@ -4,13 +4,16 @@ import { discoveryHomeAll } from '../lib/api';
 import { displayMediaTitle, episodeNumberFrom, initialsFor, mediaKindFrom } from '../lib/media';
 import { useStore } from '../store';
 import { resolvePlayable } from '../lib/catalog';
+import { isInWatchlist, toggleWatchlistList } from '../lib/watchlist';
 import HeroCarousel from '../components/HeroCarousel';
 import ModuleSwitcher from '../components/ModuleSwitcher';
+import { getFeaturedItems, isTop10Section, orderSectionsForHome } from '../lib/home';
 
 const GENRES = ['Action', 'Adventure', 'Sci-Fi', 'Horror', 'Fantasy', 'Comedy', 'Romance', 'Mystery', 'Drama', 'Supernatural', 'Psychological', 'Slice of Life', 'Sports', 'Mecha', 'Thriller'];
 
 export default function Home() {
   const navigate = useNavigate();
+  const watchlist = useStore((s) => s.watchlist) || [];
   const [sections, setSections] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const activeSourceId = useStore((s) => s.activeSourceId);
@@ -75,7 +78,6 @@ export default function Home() {
           seen.add(key);
           deduped.push(sec);
         }
-        // Top 10 today from catalog if no plugin top10 row
         const hasTop10 = deduped.some((s) => s.style === 'top10');
         if (!hasTop10) {
           try {
@@ -114,19 +116,7 @@ export default function Home() {
     }
   };
 
-  const heroItems: any[] = [];
-  sections.filter((sec) => sec.style === 'hero').forEach((sec) => {
-    (sec.items || []).forEach((it: any) => heroItems.push({ ...it, sourceModule: sec.sourceModule, image: it.image || it.backdrop || it.poster }));
-  });
-  if (heroItems.length === 0) {
-    for (const sec of sections) {
-      for (const it of (sec.items || []).slice(0, 3)) {
-        heroItems.push({ ...it, sourceModule: sec.sourceModule, image: it.image || it.backdrop || it.poster });
-        if (heroItems.length >= 6) break;
-      }
-      if (heroItems.length >= 6) break;
-    }
-  }
+  const featuredItems = getFeaturedItems(sections, 5);
 
   const mediaByHref = new Map<string, any>();
   sections.forEach((sec) => {
@@ -147,11 +137,28 @@ export default function Home() {
 
   const cardKey = (item: any, i: number) => String(item?.anilistId || item?.malId || item?.href || item?.id || item?.title || i);
 
+  const toggleSavedCard = (item: any) => {
+    const id = String(item?.href || item?.id || '');
+    if (!id) return;
+    const cur = useStore.getState().watchlist || [];
+    const next = toggleWatchlistList(cur, {
+      id,
+      title: item?.title,
+      image: item?.image || item?.backdrop || item?.poster,
+      type: mediaKindFrom(item) || (item?.type === 'movie' ? 'movie' : 'series'),
+      sourceModule: item?.sourceModule,
+    });
+    useStore.getState().setWatchlist(next);
+    window.api.storage.setWatchlist(next);
+  };
+
   const renderCard = (item: any, i: number, top10 = false) => {
     const key = cardKey(item, i);
+    const mediaId = String(item?.href || item?.id || '');
     const isCat = !(item?.href && item?.sourceModule);
     const greyed = unavailable.has(key);
     const loadingCard = resolving.has(key);
+    const saved = isInWatchlist(watchlist, mediaId);
     return (
       <div
         key={key}
@@ -163,15 +170,27 @@ export default function Home() {
           {item.image || item.backdrop || item.poster
             ? <img src={item.image || item.backdrop || item.poster} alt={item.title} loading="lazy" />
             : <div className="poster-fallback">{item.title}</div>}
-          {top10 && <span style={{ position: 'absolute', bottom: 6, left: 6, fontSize: 30, fontWeight: 900, color: '#fff', textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}>{i + 1}</span>}
+          {top10 && <span className="top10-number">{i + 1}</span>}
           {item.sourceModule && <span className="source-tag">{item.sourceModule}</span>}
           {loadingCard && <div style={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'rgba(0,0,0,0.45)', color: '#fff', fontSize: 12, fontWeight: 600 }}>Finding it in your plugins…</div>}
-        </div>
-        <div className="meta">
-          <div className="title">{item.title}</div>
+          <button
+            className={'poster-heart' + (saved ? ' saved' : '')}
+            onClick={(e) => { e.stopPropagation(); toggleSavedCard(item); }}
+            aria-pressed={saved}
+            aria-label={saved ? 'Remove from saved' : 'Save'}
+          >{saved ? '♥' : '♡'}</button>
+          <div className="poster-title-overlay">{item.title}</div>
         </div>
       </div>
     );
+  };
+
+  const displaySections = orderSectionsForHome(sections);
+
+  const scrollToTop = () => {
+    const scroller = document.querySelector('.content');
+    if (scroller) scroller.scrollTo({ top: 0, behavior: 'smooth' });
+    else window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -190,11 +209,13 @@ export default function Home() {
         </>
       )}
 
-      {!loading && heroItems.length > 0 && <HeroCarousel items={heroItems} mediaType="auto" />}
+      {!loading && featuredItems.length > 0 && <HeroCarousel items={featuredItems} mediaType="auto" />}
 
-      <div className={'home-toolbar sticky' + (!loading && heroItems.length === 0 ? ' no-hero' : '')}>
-        <ModuleSwitcher collapsible />
-      </div>
+      {!loading && featuredItems.length === 0 && (
+        <div className={'home-toolbar sticky no-hero'}>
+          <ModuleSwitcher collapsible />
+        </div>
+      )}
 
       {!loading && (
         <div className="home-body">
@@ -240,19 +261,30 @@ export default function Home() {
             ))}
           </div>
 
-          {sections.filter((sec) => sec.style !== 'hero' && (sec.items || []).length > 0).map((sec) => (
-            <div key={sec.id + sec.sourceModule} className="row">
-              <div className="row-header">
-                <span className="row-title">{sec.title}</span>
-                {sec.viewAll?.mode === 'feed' && (
-                  <button className="btn small ghost" onClick={() => navigate(`/feed/${sec.sourceModule}/${sec.viewAll.feedId}`)}>See all</button>
-                )}
+          {displaySections.filter((sec) => sec.style !== 'hero' && (sec.items || []).length > 0).map((sec) => {
+            const top10 = isTop10Section(sec);
+            const limit = top10 ? 10 : (sec.items || []).length;
+            const items = (sec.items || []).slice(0, limit);
+            const openAll = () => {
+              if (sec.viewAll?.mode === 'feed') navigate(`/feed/${sec.sourceModule}/${sec.viewAll.feedId}`);
+            };
+            return (
+              <div key={sec.id + sec.sourceModule} className="row">
+                <div className="row-header">
+                  <span className={'row-title' + (top10 ? ' row-title-top10' : '')}>
+                    {top10 && <span className="row-title-bar" aria-hidden="true" />}
+                    {sec.title}
+                  </span>
+                  {(sec.viewAll?.mode === 'feed') && (
+                    <button className="row-chevron" onClick={openAll} aria-label="Open full list">›</button>
+                  )}
+                </div>
+                <div className={'row-track' + (top10 ? ' top10-track' : '')}>
+                  {items.map((item: any, i: number) => renderCard(item, i, top10))}
+                </div>
               </div>
-              <div className={'row-track' + (sec.style === 'top10' ? ' top10-track' : '')}>
-                {(sec.items || []).map((item: any, i: number) => renderCard(item, i, sec.style === 'top10'))}
-              </div>
-            </div>
-          ))}
+            );
+          })}
 
           {/* genre rows */}
           <div style={{ marginTop: 8 }}>
@@ -260,7 +292,7 @@ export default function Home() {
               <div key={gr.genre} id={`genre-row-${gr.genre}`} className="row">
                 <div className="row-header">
                   <span className="row-title">{gr.genre}</span>
-                  <button className="btn small ghost" onClick={() => navigate(`/genre/${encodeURIComponent(gr.genre)}`)}>See all</button>
+                  <button className="row-chevron" onClick={() => navigate(`/genre/${encodeURIComponent(gr.genre)}`)} aria-label="Open full list">›</button>
                 </div>
                 <div className="row-track">
                   {(gr.items || []).map((item: any, i: number) => renderCard(item, i))}
@@ -296,6 +328,8 @@ export default function Home() {
       {toast && (
         <div style={{ position: 'fixed', bottom: 24, left: '50%', transform: 'translateX(-50%)', background: 'var(--surface-2)', border: '1px solid var(--border)', padding: '10px 16px', borderRadius: 12, zIndex: 100, color: '#fff' }}>{toast}</div>
       )}
+
+      <button className="back-to-top" onClick={scrollToTop} aria-label="Back to top">↑ Top</button>
     </div>
   );
 }
