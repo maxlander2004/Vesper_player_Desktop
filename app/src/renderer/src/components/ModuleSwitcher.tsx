@@ -12,11 +12,13 @@ function readMeta(id: string, entry: any, enabledIds: string[]) {
   const version = inst.version || nested.version || mj.version || '';
   const contentType = mj.contentType || nested.contentType || inst.contentType || '';
   const iconUrl = mj.presentation?.iconUrl || nested.presentation?.iconUrl || mj.iconUrl || inst.iconUrl || '';
+  const kind = String(contentType).toLowerCase() === 'video' ? 'Movies & TV' : String(contentType);
   return {
     id,
     name: String(name),
     version: String(version).replace(/^v/i, ''),
     contentType: String(contentType),
+    kind,
     iconUrl: String(iconUrl),
     enabled: enabledIds.includes(id),
   };
@@ -119,9 +121,8 @@ export default function ModuleSwitcher({ collapsible = false }: { collapsible?: 
         {!collapsed && (
           <>
             <span className="module-pill-name">
-              {labelMeta ? labelMeta.name : loaded ? 'No source' : 'Loading source…'}
+              {labelMeta ? `${labelMeta.name}${labelMeta.kind ? ` (${labelMeta.kind})` : ''}` : loaded ? 'No source' : 'Loading source…'}
             </span>
-            {labelMeta?.version && <span className="module-pill-version">{labelMeta.version}</span>}
           </>
         )}
       </button>

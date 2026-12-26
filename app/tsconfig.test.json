@@ -18,6 +18,7 @@
     "src/shared/retry.ts",
     "src/shared/catalog.ts",
     "src/renderer/src/lib/playback.ts",
+    "src/renderer/src/lib/home.ts",
     "src/main/services/storage.ts",
     "src/main/services/catalog.ts"
   ]

@@ -3,6 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { useStore } from '../store';
 import { mediaKindFrom } from '../lib/media';
 import { isInWatchlist, toggleWatchlistList } from '../lib/watchlist';
+import { resolvePlayable } from '../lib/catalog';
+import { heroTitle, heroGenres, heroDescription } from '../lib/home';
+import ModuleSwitcher from './ModuleSwitcher';
 
 export interface HeroSlide {
   href?: string;
@@ -15,6 +18,10 @@ export interface HeroSlide {
   format?: string;
   rating?: number | string;
   sourceModule?: string;
+  genres?: string[] | string;
+  description?: string;
+  synopsis?: string;
+  overview?: string;
 }
 
 interface Props {
@@ -28,15 +35,15 @@ export default function HeroCarousel({ items, mediaType = 'auto' }: Props) {
   const [index, setIndex] = useState(0);
 
   const seen = new Set<string>();
-  const slides = items
-    .filter((it) => it && it.title && (it.href || it.id))
+  const slides = (items || [])
+    .filter((it) => it && it.title && (it.href || it.id) && (it.backdrop || it.poster || it.image))
     .filter((it) => {
       const key = String(it.href || it.id || it.title);
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     })
-    .slice(0, 6);
+    .slice(0, 5);
 
   useEffect(() => {
     setIndex(0);
@@ -50,21 +57,38 @@ export default function HeroCarousel({ items, mediaType = 'auto' }: Props) {
     return () => window.clearInterval(timer);
   }, [slides.length]);
 
+  useEffect(() => {
+    if (slides.length < 2) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft') { e.preventDefault(); setIndex((i) => (i - 1 + slides.length) % slides.length); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); setIndex((i) => (i + 1) % slides.length); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [slides.length]);
+
   if (slides.length === 0) return null;
 
   const current = slides[Math.min(index, slides.length - 1)];
   const mediaId = String(current.href || current.id || '');
   const saved = isInWatchlist(watchlist, mediaId);
   const art = current.image || current.backdrop || current.poster || '';
-  const numericRating = Number(current.rating);
-  const meta = [
-    current.year,
-    current.rating && Number.isFinite(numericRating) ? `★ ${numericRating.toFixed(1)}` : '',
-  ].filter(Boolean).join('  •  ');
+  const genres = heroGenres(current);
+  const description = heroDescription(current);
 
-  const openDetail = () => {
-    const type = mediaType === 'auto' ? (mediaKindFrom(current) || 'series') : mediaType;
-    navigate(`/detail/${type}/${encodeURIComponent(mediaId)}`);
+  const kind = mediaType === 'auto' ? (mediaKindFrom(current) || 'series') : mediaType;
+
+  const openDetail = async () => {
+    if (current?.href && current?.sourceModule) {
+      navigate(`/detail/${kind}/${encodeURIComponent(mediaId)}`);
+      return;
+    }
+    if (current?.href) {
+      navigate(`/detail/${kind}/${encodeURIComponent(mediaId)}`);
+      return;
+    }
+    const r = await resolvePlayable(current);
+    if (r) navigate(`/detail/${r && (mediaKindFrom(current) === 'movie' ? 'movie' : 'series')}/${encodeURIComponent(r.href)}`);
   };
 
   const toggleSaved = () => {
@@ -73,12 +97,15 @@ export default function HeroCarousel({ items, mediaType = 'auto' }: Props) {
       id: mediaId,
       title: current.title,
       image: art || undefined,
-      type: mediaType === 'auto' ? (mediaKindFrom(current) || 'series') : mediaType,
+      type: kind,
       sourceModule: current.sourceModule,
     });
     useStore.getState().setWatchlist(next);
     window.api.storage.setWatchlist(next);
   };
+
+  const goPrev = () => setIndex((i) => (i - 1 + slides.length) % slides.length);
+  const goNext = () => setIndex((i) => (i + 1) % slides.length);
 
   return (
     <section className="hero-carousel" aria-label="Featured title">
@@ -89,32 +116,35 @@ export default function HeroCarousel({ items, mediaType = 'auto' }: Props) {
       )}
       <div className="hero-vignette" />
 
-      <div className="hero-top-actions">
-        <button className="hero-circle" onClick={() => navigate('/search')} aria-label="Search" title="Search">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
-            <circle cx="11" cy="11" r="7" />
-            <path d="m20 20-3.6-3.6" />
-          </svg>
-        </button>
-        <button className="hero-circle hero-avatar" onClick={() => navigate('/settings')} aria-label="Profile and settings" title="Settings">
-          V
-        </button>
+      <button className="hero-circle hero-play-circle" onClick={openDetail} aria-label="Play featured item" title="Play">
+        ▶
+      </button>
+
+      <div className="hero-source-center">
+        <ModuleSwitcher />
       </div>
 
+      <button className="hero-side-arrow hero-side-arrow-left" onClick={goPrev} aria-label="Previous featured" disabled={slides.length < 2}>‹</button>
+      <button className="hero-side-arrow hero-side-arrow-right" onClick={goNext} aria-label="Next featured" disabled={slides.length < 2}>›</button>
+
       <div className="hero-content">
-        <h1 className="hero-title">{current.title}</h1>
-        <div className="hero-meta">{meta}</div>
+        <h1 className="hero-title">{heroTitle(current)}</h1>
+        {genres.length > 0 && (
+          <div className="hero-genre-chips">
+            {genres.map((g) => (
+              <span key={g} className="hero-genre-chip">{g}</span>
+            ))}
+          </div>
+        )}
+        {description && (
+          <p className="hero-desc">{description}</p>
+        )}
         <div className="hero-actions">
-          <button className="hero-side" onClick={toggleSaved} aria-pressed={saved}>
-            <span className="hero-side-icon" aria-hidden="true">{saved ? '✓' : '＋'}</span>
-            <span>{saved ? 'In My List' : 'My List'}</span>
+          <button className="hero-watch-pill" onClick={openDetail}>
+            <span aria-hidden="true">▶</span> Watch
           </button>
-          <button className="hero-play" onClick={openDetail}>
-            <span aria-hidden="true">▶</span> Play
-          </button>
-          <button className="hero-side" onClick={openDetail}>
-            <span className="hero-side-icon" aria-hidden="true">ⓘ</span>
-            <span>Info</span>
+          <button className={'hero-bookmark' + (saved ? ' saved' : '')} onClick={toggleSaved} aria-pressed={saved} aria-label={saved ? 'Remove from saved' : 'Save'}>
+            {saved ? '♥' : '♡'}
           </button>
         </div>
         {slides.length > 1 && (
